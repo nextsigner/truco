@@ -1,261 +1,149 @@
-import QtQuick 2.7
-import QtQuick.Window 2.0
-import QtQuick.Controls 2.0
-import Qt.labs.settings 1.1
-import ZoolLogView 1.0
+import QtQuick
 
-ApplicationWindow{
-    id: app
+// Lanzador mínimo (solo QtQuick, para que nunca falle).
+// Carga TrucoApp.qml. Si esa carga falla, Runik no se cierra:
+// el error de QML se muestra acá y se puede copiar.
+
+Window {
+    id: w
     visible: true
-    visibility: 'Maximized'
-    title: 'Truco'
-    width: Screen.width
-    height: Screen.height
-    color: apps.backgroundColor
+    width: Qt.platform.os === 'android' ? Screen.width : 1280
+    height: Qt.platform.os === 'android' ? Screen.height : 720
+    color: "black"
+    title: "Truco"
 
-    property int fs: 60
-    property url host: 'http://localhost'
-    property int port: 8200
-    property url url: host+':'+port
-    property int ncjJ1: 1
-    property int ncjJ2: 1
-    property string uEvento: ''
-    Settings{
-        id: apps
-        property color backgroundColor: 'black'
-        property color fontColor: 'white'
-        property bool showLog: true
+    property string errorCarga: ""
+    property bool verLog: false
+    property real fs: Math.max(12, Math.min(width, height) * 0.03)
+    property var app: null
+
+    function mensajes() {
+        try {
+            let m = qmlErrorLogger.messages
+            let L = []
+            for (let i = Math.max(0, m.length - 60); i < m.length; i++) {
+                let t = String(m[i])
+                if (t.indexOf("Failed to start frame") < 0) L.push(t)
+            }
+            return L.join("\n")
+        } catch (e) { return "(no hay registro de mensajes disponible)" }
     }
-    Item{
-        id: xApp
+
+    function cargar() {
+        errorCarga = ""
+        if (app) { app.destroy(); app = null }
+        let c = Qt.createComponent("TrucoApp.qml")
+        if (c.status === Component.Error) {
+            errorCarga = "Error al compilar TrucoApp.qml:\n\n" + c.errorString()
+            return
+        }
+        if (c.status !== Component.Ready) {
+            errorCarga = "TrucoApp.qml no quedó lista (estado " + c.status + ")"
+            return
+        }
+        let o = c.createObject(contenedor, { fs: Qt.binding(function() { return w.fs }) })
+        if (!o) {
+            errorCarga = "Error al crear TrucoApp.qml:\n\n" + c.errorString() + "\n\nMensajes:\n" + mensajes()
+            return
+        }
+        app = o
+    }
+
+    Item {
+        id: contenedor
         anchors.fill: parent
+    }
 
-        ZoolLogView{
-            id: log
-            //width: xApp.width*0.5
-        }
-        Item{
-            id: mesa
-            height: col.height
-            //anchors.horizontalCenter: parent.horizontalCenter
-            anchors.centerIn: parent
-            Column{
-                id: col
-                spacing: app.fs*0.5
-                anchors.centerIn: parent
-                Text{color: 'white'; text:'Jugador 1'; font.pixelSize: app.fs; anchors.horizontalCenter: parent.horizontalCenter}
-                Row{
-                    spacing: app.fs*0.25
-                    Carta{id: c1j1}
-                    Carta{id: c2j1}
-                    Carta{id: c3j1}
-                }
-                Row{
-                    spacing: app.fs*0.25
-                    Carta{id: c1j2}
-                    Carta{id: c2j2}
-                    Carta{id: c3j2}
-                }
-                Text{color: 'white'; text:'Jugador 2'; font.pixelSize: app.fs; anchors.horizontalCenter: parent.horizontalCenter}
+    Component.onCompleted: cargar()
+
+    // ---------- Panel de error / registro ----------
+    Rectangle {
+        visible: w.errorCarga !== "" || w.verLog
+        anchors.fill: parent
+        anchors.margins: w.fs
+        anchors.topMargin: contenedor.SafeArea.margins.top + w.fs
+        anchors.bottomMargin: contenedor.SafeArea.margins.bottom + w.fs
+        z: 1000
+        color: "#f0181010"
+        border.color: w.errorCarga !== "" ? "#ff6060" : "#6080ff"
+        border.width: 2
+        radius: w.fs * 0.5
+
+        Column {
+            id: cabErr
+            x: w.fs; y: w.fs
+            width: parent.width - w.fs * 2
+            spacing: w.fs * 0.5
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: w.errorCarga !== "" ? "⚠ La app no pudo cargar. Copiá este texto y pasáselo a Claude:" : "Registro de mensajes de QML"
+                color: "white"
+                font.pixelSize: w.fs * 0.9
+                font.bold: true
             }
-
-
-        }
-
-        Row{
-            anchors.right: parent.right
-            Button{
-                text: 'Repartir'
-                onClicked: repartir()
+            Row {
+                spacing: w.fs * 0.5
+                Boton { fs: w.fs; texto: "Copiar"; onClick: { try { clipboard.setText(txtErr.text) } catch (e) {} ; txtErr.selectAll(); txtErr.copy() } }
+                Boton { fs: w.fs; texto: "Reintentar"; onClick: { w.verLog = false; w.cargar() } }
+                Boton { fs: w.fs; texto: "Cerrar"; visible: w.errorCarga === ""; onClick: w.verLog = false }
+                Boton { fs: w.fs; texto: "Salir"; onClick: Qt.quit() }
             }
         }
-    }
-    Timer{
-        id: tGetStatus
-        running: true
-        repeat: true
-        interval: 2000
-        onTriggered: {
-            getEventos()
-        }
-    }
-    //-->HTTP
-    QtObject{
-        id: nuevoEvento
-        function setData(data, isData){
-            //if(app.dev){
-            //log.lv('nuevoEvento:\n'+JSON.stringify(JSON.parse(data), null, 2))
-            //}
-            /*c1j1.carta='3c'
-            c2j1.carta='3c'
-            c3j1.carta='3c'
-            c1j2.carta='3c'
-            c2j2.carta='3c'
-            c3j2.carta='3c'*/
-            if(isData){
-                let dr
-                let j=JSON.parse(data)
-                if(j.isRec){
-                    //log.lv('isREC:'+JSON.stringify(j, null, 2))
-                    if(j.evento.e===app.uEvento)return
-                    app.uEvento=j.evento.e
-                    if(j.evento.e.indexOf('repartir_')===0){
-                        let m0=j.evento.e.split('_')
-                        dr=new Date(parseInt(m0[1]))
-                        let h=dr.getHours()
-                        let min=dr.getMinutes()
-                        let sec=dr.getSeconds()
-                        log.lv('['+h+':'+min+':'+sec+']: Se repartieron cartas.')
-                        c1j1.carta='vacio'
-                        c2j1.carta='vacio'
-                        c3j1.carta='vacio'
-                        c1j2.carta='vacio'
-                        c2j2.carta='vacio'
-                        c3j2.carta='vacio'
-                        ncjJ1=1
-                        ncjJ2=1
-                        //log.lv('Evento: '+j.evento.e)
-                    }
-                    if(j.evento.e.indexOf('jugarcarta_')===0){
-                        //Qt.quit()
-                        let m0=j.evento.e.split('_')
-                        dr=new Date(parseInt(m0[3]))
-                        var numCartaJudada=parseInt(m0[2])
-                        let h=dr.getHours()
-                        let min=dr.getMinutes()
-                        let sec=dr.getSeconds()
-                        if(j.evento.nj===1){
-                            if(ncjJ1===1){
-                                c1j1.carta=m0[1]
-                            }
-                            if(ncjJ1===2){
-                                c2j1.carta=m0[1]
-                            }
-                            if(ncjJ1===3){
-                                c3j1.carta=m0[1]
-                            }
-                            ncjJ1++
-                        }else{
-                            if(ncjJ2===1){
-                                c1j2.carta=m0[1]
-                            }
-                            if(ncjJ2===2){
-                                c2j2.carta=m0[1]
-                            }
-                            if(ncjJ2===3){
-                                c3j2.carta=m0[1]
-                            }
-                            ncjJ2++
-                        }
-                        let scj='?'
-                        if(numCartaJudada===1)scj='Primera'
-                        if(numCartaJudada===2)scj='Segunda'
-                        if(numCartaJudada===3)scj='Tercera'
-                        log.lv('['+h+':'+min+':'+sec+']: J'+j.evento.nj+' juega su '+scj+' carta: '+m0[1])
-                        log.lv('['+h+':'+min+':'+sec+']: Evento juganto carta numero: '+numCartaJudada)
-                        //log.lv('['+h+':'+min+':'+sec+']: Evento juganto carta: '+j.evento.nj)
-                        //log.lv('['+h+':'+min+':'+sec+']: Evento: '+JSON.stringify(j.evento))
-                        //log.lv('['+h+':'+min+':'+sec+']: Se repartieron cartas.')
-                        //log.lv('Evento: '+j.evento.e)
-                    }
-
-                    //if(app.dev){
-                    //log.lv('New remote params, id: '+j.params._id)
-                    //}
-                    //app.j.showMsgDialog('Zool Informa', 'Los datos se han guardado.', 'Una copia del archivo '+app.currentNom+' ha sido respaldado en el servidor de Zool.')
-                }else{
-                    //app.j.showMsgDialog('Zool Informa Error!', 'Los datos no han sido guardados.', j.msg)
-                }
-
-            }else{
-                //app.j.showMsgDialog('Zool Informa', 'Los datos no se han guardado en el servidor.', 'No se ha copia del archivo '+app.currentNom+'. No ha sido respaldado en el servidor de Zool.\nPosiblemente usted no esté conectado a internet o el servidor de Zool no se encuentra disponible en estos momentos.')
-            }
-        }
-    }
-    QtObject{
-        id: setEventos
-        function setData(data, isData){
-            //if(app.dev){
-            log.lv('setEventos:\n'+JSON.stringify(JSON.parse(data), null, 2))
-            //}
-            if(isData){
-                let j=JSON.parse(data)
-                if(j.isRec){
-                    //if(app.dev){
-                    log.lv('New remote params, id: '+j.params._id)
-                    //}
-                    //app.j.showMsgDialog('Zool Informa', 'Los datos se han guardado.', 'Una copia del archivo '+app.currentNom+' ha sido respaldado en el servidor de Zool.')
-                }else{
-                    //app.j.showMsgDialog('Zool Informa Error!', 'Los datos no han sido guardados.', j.msg)
-                }
-
-            }else{
-                //app.j.showMsgDialog('Zool Informa', 'Los datos no se han guardado en el servidor.', 'No se ha copia del archivo '+app.currentNom+'. No ha sido respaldado en el servidor de Zool.\nPosiblemente usted no esté conectado a internet o el servidor de Zool no se encuentra disponible en estos momentos.')
+        Flickable {
+            anchors.top: cabErr.bottom
+            anchors.topMargin: w.fs * 0.5
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: w.fs
+            x: w.fs
+            width: parent.width - w.fs * 2
+            contentHeight: txtErr.paintedHeight
+            clip: true
+            TextEdit {
+                id: txtErr
+                width: parent.width
+                readOnly: true
+                selectByMouse: true
+                wrapMode: TextEdit.Wrap
+                color: "#ffd0d0"
+                font.pixelSize: w.fs * 0.7
+                text: w.errorCarga !== "" ? w.errorCarga : (w.verLog ? w.mensajes() : "")
             }
         }
     }
 
-    //<--HTTP
-    Shortcut{
-        sequence: 'Esc'
-        onActivated: Qt.quit()
-    }
-    Shortcut{
-        sequence: 'Up'
-        onActivated: repartir()
+    // Botoncito para ver el registro aunque la app haya cargado
+    Rectangle {
+        visible: w.errorCarga === "" && !w.verLog && !(typeof ventana !== "undefined" && ventana.pip)
+        z: 999
+        width: w.fs * 2.2; height: width; radius: width / 2
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: w.fs * 0.4
+        anchors.bottomMargin: contenedor.SafeArea.margins.bottom + w.fs * 0.4
+        color: "#80202840"
+        border.color: "#506080"
+        Text { anchors.centerIn: parent; text: "log"; color: "#a0b0d0"; font.pixelSize: w.fs * 0.55; Accessible.ignored: true }
+        MouseArea { anchors.fill: parent; onClicked: w.verLog = true }
+        Accessible.role: Accessible.Button
+        Accessible.name: "Ver registro de mensajes"
+        Accessible.onPressAction: w.verLog = true
     }
 
-    Component.onCompleted: {
-        log.lv('Inicio.')
+    component Boton: Rectangle {
+        id: b
+        property string texto: ""
+        property real fs: 14
+        signal click()
+        width: t.implicitWidth + fs * 1.4
+        height: fs * 2.2
+        radius: height / 2
+        color: ma.pressed ? "#3a4060" : "#2a3050"
+        border.color: "#6070a0"
+        Text { id: t; anchors.centerIn: parent; text: b.texto; color: "white"; font.pixelSize: b.fs * 0.8; Accessible.ignored: true }
+        MouseArea { id: ma; anchors.fill: parent; onClicked: b.click() }
+        Accessible.role: Accessible.Button
+        Accessible.name: b.texto
+        Accessible.onPressAction: b.click()
     }
-    //-->Internet
-    function getRD(url, item){//Remote Data
-        var request = new XMLHttpRequest()
-        request.open('GET', url, true);
-        request.onreadystatechange = function() {
-            if (request.readyState === XMLHttpRequest.DONE) {
-                if (request.status && request.status === 200) {
-                    /*let d=request.responseText
-                    if(d.indexOf('redirected')>=0&&d.indexOf('</html>')>=0){
-                        let m0=d.split('</html>')
-                         item.setData(m0[1], true)
-                    }else{
-                         item.setData(d, true)
-                    }*/
-                    item.setData(parseRetRed(request.responseText), true)
-                } else {
-                    item.setData("Url: "+url+" Status:"+request.status+" HTTP: "+request.statusText, false)
-                }
-            }
-        }
-        request.send()
-    }
-    function parseRetRed(d){
-        if(d.indexOf('redirected')>=0&&d.indexOf('</html>')>=0){
-            let m0=d.split('</html>')
-            return m0[1]
-        }else{
-            return d
-        }
-    }
-    //<--Internet
-
-    //-->Funciones
-    function repartir(){
-        let d=new Date(Date.now())
-        let url=app.url
-        url+='/truco/nuevoEvento'
-        url+='?e=repartir_'+d.getTime()
-        url+='&nj=0'
-        //log.lv('url: '+url)
-        app.getRD(url, nuevoEvento)
-    }
-    function getEventos(){
-        let d=new Date(Date.now())
-        let url=app.url
-        url+='/truco/getEventos'
-        app.getRD(url, nuevoEvento)
-    }
-    //<--Funciones
 }
-

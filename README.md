@@ -1,1 +1,86 @@
 # truco
+
+Truco argentino para [Runik](https://github.com/nextsigner/runik): 2 jugadores,
+cada uno en su celular (o en otra ventana de Runik), conectados por el servidor
+[jsonwss](https://github.com/nextsigner/jsonwss).
+
+**Requiere Runik con QtWebSockets.** Si Runik tiene Qt Text to Speech, los
+cantos se dicen en voz alta ("¡Truco!", "¡Quiero!", "Juan juega el 7 de espada").
+
+## Cómo jugar
+
+1. Que jsonwss esté corriendo (por ejemplo en `192.168.1.12`, puerto 8765).
+2. En Runik abrí `https://github.com/nextsigner/truco`.
+3. Poné el servidor (`ws://192.168.1.12:8765`), tu nombre y un nombre de mesa (por ejemplo `1`).
+4. Uno toca **Crear mesa**. El otro pone **la misma mesa** y toca **Unirme a la mesa**.
+5. Cuando están los dos, se reparte solo.
+
+- Tocá una carta para jugarla (las que se pueden jugar tienen borde amarillo).
+- Los botones de abajo muestran **solo lo que se puede hacer en ese momento**:
+  Envido, Real envido, Falta envido, Truco / Retruco / Vale cuatro, Quiero,
+  No quiero y Me voy al mazo.
+- Debajo de tus cartas se ve tu envido.
+- En la mesa, el borde verde marca qué carta ganó cada baza y el amarillo, las pardas.
+- **Menú**: voz sí/no, cartas con dibujo o simples y grandes, historial de la
+  mano, empezar partida nueva (solo el que creó la mesa) y salir.
+- Si se corta la conexión, se reconecta sola. Si el que creó la mesa cierra la
+  app, al volver a tocar **Crear mesa** con el mismo nombre se retoma la partida.
+- Un tercero que entra a una mesa llena queda mirando.
+
+## Reglas
+
+- Mazo español de 40 cartas. De mayor a menor: 1 de espada, 1 de basto, 7 de espada,
+  7 de oro, los 3, los 2, 1 de copa y de oro, 12, 11, 10, 7 de copa y de basto, 6, 5, 4.
+- Partida a 30 (o a 15, se elige al crear la mesa). Sin flor.
+- **Envido**: solo en la primera baza, antes de tirar tu primera carta.
+  Envido 2, Real envido 3, Falta envido: lo que le falta al que va ganando
+  (si va en malas, el que gana la falta gana el partido). Se puede encadenar
+  envido-envido, envido-real, etc. No querido: los puntos de lo ya cantado, o 1.
+  Empate: gana el mano.
+- **El envido está primero**: si te cantan truco antes de tirar tu primera
+  carta, podés contestar con envido.
+- **Truco** 2, **Retruco** 3, **Vale cuatro** 4. Solo puede subir el que quiso el
+  último canto. Subir ("Quiero retruco") es querer lo anterior.
+  No querido: el que cantó se lleva lo que valía antes.
+- **Bazas**: gana la mano el que gana dos. Primera parda: define la segunda.
+  Parda después de ganar una: gana el que ganó. Todas pardas: gana el mano.
+- **Irse al mazo**: el otro se lleva lo que vale la mano en ese momento.
+
+## Cómo funciona por dentro
+
+jsonwss solo rebota cada JSON a todos los de la sala, así que **el que crea la
+mesa es el anfitrión**: su app tiene las reglas (`Truco.js`), reparte, valida
+cada jugada y manda el estado de la partida a todos. El que se une solo manda
+lo que quiere hacer y dibuja el estado que le llega.
+
+La sala de jsonwss es `/truco-<mesa>` (mesa `1` → `ws://192.168.1.12:8765/truco-1`).
+
+```
+invitado  -> {"app":"truco","t":"unirse","uid":"…","nombre":"Juan"}
+invitado  -> {"app":"truco","t":"accion","uid":"…","accion":{"accion":"jugar","carta":"7e"}}
+anfitrión -> {"app":"truco","t":"estado","host":"…","estado":{ … }}
+anfitrión -> {"app":"truco","t":"error","para":"…","texto":"No es tu turno"}
+```
+
+Acciones: `jugar` (con `carta`), `envido` (con `canto`: `envido`, `real` o `falta`),
+`truco`, `quiero`, `noquiero`, `mazo`, `siguiente` (repartir otra mano) y `nueva`
+(otra partida). Cartas: número + palo (`e` espada, `b` basto, `o` oro, `c` copa):
+`1e`, `7o`, `12c`.
+
+Ojo: como todo pasa por la sala, las cartas de los dos van en el JSON del estado.
+La app solo te muestra las tuyas, pero alguien que mire los mensajes crudos
+(por ejemplo con la app Chat JSON en la misma sala) las vería. Es para jugar
+entre amigos.
+
+## Archivos
+
+- `main.qml`: lanzador mínimo. Carga `TrucoApp.qml` y, si falla, muestra el
+  error de QML en pantalla para copiarlo.
+- `TrucoApp.qml`: la interfaz y la conexión con jsonwss.
+- `Truco.js`: las reglas del truco (sin QML, se puede probar con node).
+- `imgs/`: las cartas españolas (`1e.png`, `7o.png`, …).
+
+El servidor Node anterior (`server/`) quedó en el historial del repositorio;
+las imágenes de las cartas se movieron de `server/imgs` a `imgs/`.
+
+Para agrandar o achicar todo: `property real escala: 1.6` al principio de `TrucoApp.qml`.

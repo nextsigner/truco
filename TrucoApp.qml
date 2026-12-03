@@ -1,0 +1,854 @@
+import QtQuick
+import QtQuick.Controls
+import QtCore
+import QtWebSockets
+import "Truco.js" as T
+
+// Truco argentino para Runik, 2 jugadores, por jsonwss.
+//
+// jsonwss solo rebota los JSON a todos los de la sala, así que el que CREA la
+// mesa es el anfitrión: su app tiene las reglas (Truco.js), reparte, valida
+// cada jugada y manda el estado de la partida a todos. El que se UNE solo
+// manda sus acciones y dibuja el estado que le llega.
+//
+// Mensajes (todos con "app":"truco"):
+//   invitado  -> {"t":"unirse", "uid", "nombre"}
+//   invitado  -> {"t":"accion", "uid", "accion": {"accion":"jugar","carta":"7e"}}
+//   anfitrión -> {"t":"estado", "host": uid, "estado": {...}}
+//   anfitrión -> {"t":"error",  "para": uid, "texto": "No es tu turno"}
+
+Item {
+    id: r
+    anchors.fill: parent
+
+    property real fs: 16
+    // Tamaño de letra general: subir o bajar este número para agrandar o achicar todo
+    property real escala: 1.6
+    readonly property real f: fs * escala
+    readonly property real m: f * 0.4
+
+    property string rol: ""             // "" (inicio) | "anfitrion" | "invitado"
+    property var est: null              // estado de trabajo (solo el anfitrión)
+    property var estado: null           // estado que se dibuja
+    property string hostUid: ""
+    property int ultimoAviso: -1
+    property string error: ""
+    property bool menuAbierto: false
+    property bool verHistorial: false
+    property var voz: null
+
+    readonly property bool conectado: ws.status === WebSocket.Open
+    readonly property bool hayTalkback: typeof accesibilidad !== "undefined" && accesibilidad.talkback
+    readonly property int yo: estado ? T.indiceDe(estado, cfg.uid) : -1
+    readonly property int vista: yo >= 0 ? yo : 0          // desde qué lado se ve la mesa
+    readonly property int rival: 1 - vista
+    readonly property bool jugando: estado !== null && estado.fase === "jugando"
+    readonly property bool puedoJugar: estado !== null && yo >= 0 && T.puedeJugar(estado, yo)
+    readonly property var acciones: estado !== null && yo >= 0 ? T.accionesPosibles(estado, yo) : []
+
+    // ---------- Tamaños (sirve parado en el celular y apaisado en el TV) ----------
+    readonly property bool apaisado: width > height * 1.2
+    readonly property real altoUtil: height - r.SafeArea.margins.top - r.SafeArea.margins.bottom - barra.height - m * 2
+    readonly property real anchoMesa: apaisado ? width * 0.6 - m * 2 : width - m * 2
+    readonly property real cartaH: Math.max(f * 3,
+        // la mesa ocupa ~2,7 alturas de carta (rival 0,42 + bazas 2×0,62 + mano 1) + textos
+        Math.min(apaisado ? (altoUtil - f * 3.5) / 2.7 : (altoUtil - f * 13) / 2.7,
+                 (anchoMesa - m * 4) / 3 / 0.66))
+    readonly property real cartaW: cartaH * 0.66
+
+    readonly property color cAmarillo: "#ffe14d"
+    readonly property color cVerde: "#3ccf7a"
+    readonly property color cRojo: "#ff6b6b"
+
+    Settings {
+        id: cfg
+        category: "runik-truco"
+        property string servidor: "ws://192.168.1.12:8765"
+        property string nombre: ""
+        property string mesa: "1"
+        property string uid: ""
+        property int meta: 30
+        property bool voz: true
+        property bool imagenes: true     // cartas con dibujo (imgs/) o simples
+        property string guardado: ""     // partida del anfitrión, para retomarla
+    }
+
+    // ---------- Conexión ----------
+    WebSocket {
+        id: ws
+        active: false
+        onStatusChanged: {
+            if (status === WebSocket.Open) {
+                r.error = ""
+                if (r.rol === "anfitrion") r.publicar()
+                else r.pedirLugar()
+            } else if (status === WebSocket.Error) {
+                r.mostrarError("Error de conexión: " + errorString)
+            }
+        }
+        onTextMessageReceived: (msg) => r.recibir(msg)
+    }
+
+    Timer {         // reconexión automática
+        interval: 4000
+        repeat: true
+        running: r.rol !== "" && !r.conectado && ws.status !== WebSocket.Connecting
+        onTriggered: { ws.active = false; ws.active = true }
+    }
+    Timer {         // si en 10 s no conecta, se corta y la reconexión vuelve a probar
+        interval: 10000
+        running: ws.status === WebSocket.Connecting
+        onTriggered: {
+            r.mostrarError("El servidor no responde. ¿Está corriendo jsonwss y el celular está en la misma Wi-Fi?")
+            ws.active = false
+        }
+    }
+    Timer {         // el anfitrión repite el estado, por si alguien entró o se reconectó
+        interval: 5000
+        repeat: true
+        running: r.rol === "anfitrion" && r.conectado
+        onTriggered: r.enviar({ t: "estado", host: cfg.uid, estado: r.est })
+    }
+    Timer {         // el invitado pide lugar hasta que lo sienten
+        interval: 3000
+        repeat: true
+        running: r.rol === "invitado" && r.conectado && r.yo < 0
+                 && !(r.estado && r.estado.jugadores.length >= 2)
+        onTriggered: r.pedirLugar()
+    }
+    Timer {
+        id: borrarError
+        interval: 5000
+        onTriggered: r.error = ""
+    }
+
+    function urlSala() {
+        let s = cfg.servidor.trim().replace(/\/+$/, "")
+        if (s.indexOf("ws://") !== 0 && s.indexOf("wss://") !== 0) s = "ws://" + s
+        return s + "/truco-" + nombreMesa()
+    }
+    function nombreMesa() {
+        let n = cfg.mesa.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")
+        return n !== "" ? n : "1"
+    }
+    function miNombre() {
+        let n = cfg.nombre.trim()
+        return (n !== "" ? n : (Qt.platform.os === "android" ? "Android" : "PC")).slice(0, 20)
+    }
+
+    function conectar() {
+        ws.active = false
+        ws.url = urlSala()
+        ws.active = true
+    }
+
+    function enviar(obj) {
+        if (!conectado) return
+        obj.app = "truco"
+        obj.mesa = nombreMesa()
+        ws.sendTextMessage(JSON.stringify(obj))
+    }
+
+    function pedirLugar() {
+        enviar({ t: "unirse", uid: cfg.uid, nombre: miNombre() })
+    }
+
+    function guardarCampos() {
+        cfg.servidor = campoServidor.text.trim()
+        cfg.nombre = campoNombre.text.trim()
+        cfg.mesa = campoMesa.text.trim() !== "" ? campoMesa.text.trim() : "1"
+    }
+
+    function crearMesa() {
+        guardarCampos()
+        let g = null
+        try { g = JSON.parse(cfg.guardado) } catch (e) {}
+        if (g && g.mesa === nombreMesa() && g.estado && g.estado.fase !== "finPartida"
+                && g.estado.jugadores && T.indiceDe(g.estado, cfg.uid) === 0) {
+            est = g.estado                      // se retoma la partida que quedó a medias
+        } else {
+            est = T.nuevaPartida(cfg.meta)
+        }
+        T.agregarJugador(est, cfg.uid, miNombre())
+        rol = "anfitrion"
+        hostUid = cfg.uid
+        publicar()
+        conectar()
+    }
+
+    function unirme() {
+        guardarCampos()
+        estado = null
+        rol = "invitado"
+        conectar()
+    }
+
+    function salir() {
+        rol = ""
+        menuAbierto = false
+        verHistorial = false
+        ws.active = false
+        estado = null
+        est = null
+        ultimoAviso = -1
+    }
+
+    function partidaNueva() {
+        if (rol !== "anfitrion") return
+        est = T.nuevaPartida(cfg.meta)
+        T.agregarJugador(est, cfg.uid, miNombre())
+        menuAbierto = false
+        publicar()          // el rival queda sin lugar y lo vuelve a pedir solo
+    }
+
+    // El anfitrión manda el estado a todos y lo guarda
+    function publicar() {
+        if (!est) return
+        estado = JSON.parse(JSON.stringify(est))
+        cfg.guardado = JSON.stringify({ mesa: nombreMesa(), estado: est })
+        enviar({ t: "estado", host: cfg.uid, estado: est })
+    }
+
+    // Lo que hace este jugador
+    function hacer(accion) {
+        if (rol === "anfitrion") {
+            let err = T.aplicar(est, yo, accion)
+            if (err !== "") mostrarError(err)
+            publicar()
+        } else {
+            enviar({ t: "accion", uid: cfg.uid, accion: accion })
+        }
+    }
+
+    function recibir(msg) {
+        let d
+        try { d = JSON.parse(msg) } catch (e) { return }
+        if (!d || typeof d !== "object" || d.app !== "truco") return
+        if (rol === "anfitrion") {
+            if (d.t === "unirse" && typeof d.uid === "string" && d.uid !== cfg.uid) {
+                T.agregarJugador(est, d.uid, String(d.nombre || "Rival").slice(0, 20))
+                publicar()
+            } else if (d.t === "accion" && typeof d.uid === "string") {
+                let i = T.indiceDe(est, d.uid)
+                if (i < 0) return
+                let err = T.aplicar(est, i, d.accion)
+                if (err !== "") enviar({ t: "error", para: d.uid, texto: err })
+                publicar()
+            } else if (d.t === "estado" && d.host !== cfg.uid) {
+                mostrarError("Otra persona ya abrió la mesa '" + nombreMesa() + "'. Salí y usá otro nombre de mesa, o unite a esa.")
+            }
+        } else if (rol === "invitado") {
+            if (d.t === "estado" && d.estado && d.estado.jugadores) {
+                hostUid = d.host
+                // solo se redibuja si cambió algo (el anfitrión lo repite cada 5 s)
+                if (!estado || d.estado.partida !== estado.partida || d.estado.version !== estado.version)
+                    estado = d.estado
+            } else if (d.t === "error" && d.para === cfg.uid) {
+                mostrarError(d.texto)
+            }
+        }
+    }
+
+    function mostrarError(t) {
+        error = t
+        borrarError.restart()
+        decir(t)
+    }
+
+    onEstadoChanged: {
+        if (estado && estado.aviso && estado.aviso.n !== ultimoAviso) {
+            let primera = ultimoAviso < 0
+            ultimoAviso = estado.aviso.n
+            if (!primera || rol === "invitado") decir(estado.aviso.texto)
+        }
+    }
+
+    // ---------- Voz (Qt Text to Speech de Runik; si no está, TalkBack) ----------
+    function crearVoz() {
+        try {
+            voz = Qt.createQmlObject("import QtQuick; import QtTextToSpeech; TextToSpeech { }", r, "voz")
+            try { voz.locale = Qt.locale("es_AR") } catch (e) {}
+        } catch (e) {
+            voz = null
+        }
+    }
+    function decir(t) {
+        if (!t) return
+        if (cfg.voz && voz) {
+            try {
+                if (typeof voz.enqueue === "function") voz.enqueue(t)
+                else voz.say(t)
+                return
+            } catch (e) {}
+        }
+        if (hayTalkback) { try { accesibilidad.anunciar(t) } catch (e) {} }
+    }
+
+    function textoTurno() {
+        if (!estado) return ""
+        if (estado.fase === "esperando") return "Esperando rival…"
+        if (estado.fase === "finPartida") return estado.resumen
+        if (estado.fase === "finMano") return estado.resumen
+        if (estado.pendiente) {
+            let p = T.textoPendiente(estado)
+            return estado.pendiente.a === yo ? p + ". ¿Querés?" : p + ". Esperando respuesta…"
+        }
+        if (yo < 0) return "Le toca a " + T.nombre(estado, estado.turno)
+        return estado.turno === yo ? "Te toca jugar" : "Le toca a " + T.nombre(estado, estado.turno)
+    }
+
+    function nombreLado(i) {
+        if (!estado) return ""
+        return i === yo ? "Vos" : T.nombre(estado, i)
+    }
+
+    // ======================================================================
+    Rectangle { anchors.fill: parent; color: "#000000" }
+
+    // ---------- Pantalla de inicio ----------
+    Flickable {
+        id: inicio
+        visible: r.rol === ""
+        anchors.fill: parent
+        anchors.topMargin: r.SafeArea.margins.top
+        anchors.bottomMargin: r.SafeArea.margins.bottom
+        contentHeight: colInicio.height + r.f * 2
+        clip: true
+
+        Column {
+            id: colInicio
+            x: r.f * 0.8
+            y: r.f
+            width: Math.min(inicio.width - r.f * 1.6, r.f * 28)
+            spacing: r.f * 0.5
+
+            Text {
+                text: "TRUCO"
+                color: "#ffffff"
+                font.pixelSize: r.f * 2.6
+                font.bold: true
+                Accessible.role: Accessible.Heading
+                Accessible.name: "Truco"
+            }
+            Etiqueta { text: "Servidor jsonwss (ws://IP:puerto)" }
+            CampoG {
+                id: campoServidor
+                width: parent.width
+                text: cfg.servidor
+                placeholderText: "ws://192.168.1.12:8765"
+                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                Accessible.name: "Dirección del servidor"
+            }
+            Etiqueta { text: "Tu nombre" }
+            CampoG {
+                id: campoNombre
+                width: parent.width
+                text: cfg.nombre
+                placeholderText: "Ej: Ricardo"
+                maximumLength: 20
+                Accessible.name: "Tu nombre"
+            }
+            Etiqueta { text: "Nombre de la mesa (los dos tienen que poner el mismo)" }
+            CampoG {
+                id: campoMesa
+                width: parent.width
+                text: cfg.mesa
+                placeholderText: "1"
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                Accessible.name: "Nombre de la mesa"
+            }
+            BotonG {
+                width: parent.width
+                text: "Partida a " + cfg.meta + " puntos (tocar para cambiar)"
+                onClicked: cfg.meta = cfg.meta === 30 ? 15 : 30
+                Accessible.name: "Partida a " + cfg.meta + " puntos. Tocar para cambiar"
+            }
+            Item { width: 1; height: r.f * 0.3 }
+            BotonG {
+                width: parent.width
+                text: "Crear mesa"
+                borde: r.cVerde
+                onClicked: r.crearMesa()
+            }
+            BotonG {
+                width: parent.width
+                text: "Unirme a la mesa"
+                borde: r.cAmarillo
+                onClicked: r.unirme()
+            }
+            BotonG {
+                width: parent.width
+                text: "Voz: " + (cfg.voz ? "Sí" : "No")
+                onClicked: cfg.voz = !cfg.voz
+                Accessible.name: "Cantar en voz alta: " + (cfg.voz ? "activado" : "desactivado")
+            }
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                color: "#e0e0e0"
+                font.pixelSize: r.f * 0.75
+                font.bold: true
+                text: "Uno toca Crear mesa y el otro, con el mismo nombre de mesa, toca Unirme. "
+                      + "Si se corta la conexión, al volver a entrar se retoma la partida."
+            }
+        }
+    }
+
+    // ---------- Juego ----------
+    Item {
+        id: juego
+        visible: r.rol !== ""
+        anchors.fill: parent
+        anchors.topMargin: r.SafeArea.margins.top
+        anchors.bottomMargin: r.SafeArea.margins.bottom
+
+        // Barra superior
+        Rectangle {
+            id: barra
+            width: parent.width
+            height: r.f * 2.4
+            color: "#141414"
+            Rectangle {
+                id: luz
+                x: r.m
+                anchors.verticalCenter: parent.verticalCenter
+                width: r.f * 0.7; height: width; radius: width / 2
+                color: r.conectado ? r.cVerde : (ws.status === WebSocket.Connecting ? r.cAmarillo : r.cRojo)
+                Accessible.ignored: true
+            }
+            Text {
+                anchors.left: luz.right
+                anchors.leftMargin: r.m
+                anchors.right: btnMenu.left
+                anchors.rightMargin: r.m
+                anchors.verticalCenter: parent.verticalCenter
+                elide: Text.ElideRight
+                color: "#ffffff"
+                font.pixelSize: r.f * 0.85
+                font.bold: true
+                text: !r.conectado ? (ws.status === WebSocket.Connecting ? "Conectando…" : "Sin conexión")
+                      : !r.estado ? "Mesa " + r.nombreMesa() + ": esperando al anfitrión…"
+                      : (r.estado.jugadores.length < 2 ? "Mesa " + r.nombreMesa()
+                         : r.nombreLado(r.vista) + " " + r.estado.puntos[r.vista] + "  ·  "
+                           + r.nombreLado(r.rival) + " " + r.estado.puntos[r.rival] + "   (a " + r.estado.meta + ")")
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
+            BotonG {
+                id: btnMenu
+                anchors.right: parent.right
+                anchors.rightMargin: r.m * 0.5
+                anchors.verticalCenter: parent.verticalCenter
+                height: parent.height - r.m
+                text: "Menú"
+                onClicked: r.menuAbierto = true
+            }
+        }
+
+        Flickable {
+            id: flick
+            anchors.top: barra.bottom
+            anchors.bottom: parent.bottom
+            width: parent.width
+            contentHeight: Math.max(height, r.apaisado ? Math.max(zonaMesa.height, info.height) + r.m * 2
+                                                       : info.y + info.height + r.m)
+            clip: true
+
+            // Mesa: cartas del rival, bazas y mis cartas
+            Column {
+                id: zonaMesa
+                visible: r.estado !== null && r.estado.fase !== "esperando"
+                x: r.apaisado ? r.m + (r.anchoMesa - width) / 2 : (flick.width - width) / 2
+                y: r.m
+                spacing: r.m
+
+                // Rival
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: r.m * 0.5
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: "#ffffff"
+                        font.pixelSize: r.f * 0.85
+                        font.bold: true
+                        text: r.estado ? r.nombreLado(r.rival) + (r.estado.manoDe === r.rival ? " (mano)" : "") : ""
+                    }
+                    Repeater {
+                        model: r.estado ? r.estado.cartas[r.rival].length : 0
+                        CartaV { oculta: true; w: r.cartaW * 0.42; Accessible.ignored: true }
+                    }
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: r.estado ? r.nombreLado(r.rival) + " tiene " + r.estado.cartas[r.rival].length + " cartas" : ""
+                }
+
+                // Bazas: arriba la carta del rival, abajo la mía
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: r.m
+                    Repeater {
+                        model: 3
+                        Column {
+                            id: colBaza
+                            required property int index
+                            readonly property string cr: r.estado && r.estado.jugadas[r.rival].length > index ? r.estado.jugadas[r.rival][index] : ""
+                            readonly property string cy: r.estado && r.estado.jugadas[r.vista].length > index ? r.estado.jugadas[r.vista][index] : ""
+                            readonly property int gano: r.estado && r.estado.bazas.length > index ? r.estado.bazas[index] : -2
+                            spacing: r.m * 0.5
+                            CartaV {
+                                carta: colBaza.cr
+                                w: r.cartaW * 0.62
+                                resaltar: colBaza.gano === r.rival ? r.cVerde : (colBaza.gano === -1 ? r.cAmarillo : "transparent")
+                            }
+                            CartaV {
+                                carta: colBaza.cy
+                                w: r.cartaW * 0.62
+                                resaltar: colBaza.gano === r.vista ? r.cVerde : (colBaza.gano === -1 ? r.cAmarillo : "transparent")
+                            }
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: ["Primera", "Segunda", "Tercera"][index] + ": "
+                                             + (cr !== "" ? r.nombreLado(r.rival) + " " + T.nombreCarta(cr) : r.nombreLado(r.rival) + " no jugó")
+                                             + ", " + (cy !== "" ? r.nombreLado(r.vista) + " " + T.nombreCarta(cy) : r.nombreLado(r.vista) + " no jugó")
+                                             + (gano === -1 ? ". Parda" : (gano >= 0 ? ". Ganó " + r.nombreLado(gano) : ""))
+                        }
+                    }
+                }
+
+                // Mis cartas
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: r.m
+                    Repeater {
+                        model: r.estado ? r.estado.cartas[r.vista] : []
+                        CartaV {
+                            required property string modelData
+                            carta: modelData
+                            oculta: r.yo < 0
+                            w: r.cartaW
+                            resaltar: r.puedoJugar ? r.cAmarillo : "transparent"
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: r.puedoJugar
+                                onClicked: r.hacer({ accion: "jugar", carta: modelData })
+                            }
+                            Accessible.role: Accessible.Button
+                            Accessible.name: r.yo < 0 ? "Carta" : T.nombreCarta(modelData) + (r.puedoJugar ? ". Tocar para jugarla" : "")
+                            Accessible.onPressAction: if (r.puedoJugar) r.hacer({ accion: "jugar", carta: modelData })
+                        }
+                    }
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: r.estado !== null && r.yo >= 0
+                    color: "#e0e0e0"
+                    font.pixelSize: r.f * 0.75
+                    font.bold: true
+                    text: r.estado && r.yo >= 0 ? "Vos" + (r.estado.manoDe === r.yo ? " (mano)" : "")
+                                                  + "  ·  tu envido: " + T.envidoDe(r.estado.iniciales[r.yo]) : ""
+                }
+            }
+
+            // Información, cantos y botones
+            Column {
+                id: info
+                x: r.apaisado ? flick.width * 0.6 + r.m : r.m
+                y: r.apaisado ? r.m : (zonaMesa.visible ? zonaMesa.y + zonaMesa.height + r.m : r.m)
+                width: r.apaisado ? flick.width * 0.4 - r.m * 2 : flick.width - r.m * 2
+                spacing: r.m
+
+                Text {
+                    width: parent.width
+                    visible: r.error !== ""
+                    wrapMode: Text.WordWrap
+                    color: r.cRojo
+                    font.pixelSize: r.f * 0.85
+                    font.bold: true
+                    text: r.error
+                }
+
+                // Esperando al rival
+                Text {
+                    width: parent.width
+                    visible: r.estado === null || r.estado.fase === "esperando"
+                    wrapMode: Text.WordWrap
+                    color: "#ffffff"
+                    font.pixelSize: r.f
+                    font.bold: true
+                    text: r.rol === "anfitrion"
+                          ? "Mesa '" + r.nombreMesa() + "' creada. Esperando rival…\n\nDecile que abra Truco, ponga el mismo servidor y la mesa '"
+                            + r.nombreMesa() + "', y toque Unirme a la mesa."
+                          : "Buscando la mesa '" + r.nombreMesa() + "'…\n\nSi tarda, fijate que alguien la haya creado con el mismo nombre y el mismo servidor."
+                }
+
+                // De quién es el turno / qué se cantó
+                Rectangle {
+                    width: parent.width
+                    visible: r.estado !== null && r.estado.fase !== "esperando"
+                    height: txtTurno.paintedHeight + r.f * 0.6
+                    radius: r.f * 0.3
+                    color: r.estado && r.estado.pendiente && r.estado.pendiente.a === r.yo ? "#3a2a00" : "#141414"
+                    border.color: r.estado && r.estado.pendiente && r.estado.pendiente.a === r.yo ? r.cAmarillo : "#ffffff"
+                    border.width: 2
+                    Text {
+                        id: txtTurno
+                        x: r.m; y: r.f * 0.3
+                        width: parent.width - r.m * 2
+                        wrapMode: Text.WordWrap
+                        color: "#ffffff"
+                        font.pixelSize: r.f * 1.05
+                        font.bold: true
+                        text: r.textoTurno()
+                    }
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: txtTurno.text
+                }
+
+                // Lo último que pasó
+                Text {
+                    width: parent.width
+                    visible: r.estado !== null && r.estado.fase !== "esperando" && r.estado.mensaje !== ""
+                    wrapMode: Text.WordWrap
+                    color: r.cAmarillo
+                    font.pixelSize: r.f * 0.85
+                    font.bold: true
+                    text: r.estado ? r.estado.mensaje : ""
+                }
+
+                // Botones de cantos y respuestas
+                Flow {
+                    width: parent.width
+                    spacing: r.m
+                    Repeater {
+                        model: r.acciones
+                        BotonG {
+                            required property var modelData
+                            text: modelData.texto
+                            borde: modelData.accion === "quiero" ? r.cVerde
+                                 : (modelData.accion === "noquiero" || modelData.accion === "mazo" ? r.cRojo
+                                 : (modelData.accion === "truco" || modelData.accion === "envido" ? r.cAmarillo : "#ffffff"))
+                            onClicked: r.hacer({ accion: modelData.accion, canto: modelData.canto })
+                        }
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: r.estado !== null && r.yo < 0 && r.estado.jugadores.length >= 2
+                    wrapMode: Text.WordWrap
+                    color: "#e0e0e0"
+                    font.pixelSize: r.f * 0.8
+                    font.bold: true
+                    text: "La mesa está completa: estás mirando."
+                }
+            }
+        }
+    }
+
+    // ---------- Menú ----------
+    Rectangle {
+        visible: r.menuAbierto && r.rol !== ""
+        anchors.fill: parent
+        color: "#e6000000"
+        z: 10
+        MouseArea { anchors.fill: parent; onClicked: r.menuAbierto = false }
+        Column {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - r.f * 2, r.f * 20)
+            spacing: r.m * 1.5
+            BotonG { width: parent.width; text: "Voz: " + (cfg.voz ? "Sí" : "No"); onClicked: cfg.voz = !cfg.voz }
+            BotonG {
+                width: parent.width
+                text: "Cartas: " + (cfg.imagenes ? "con dibujo" : "simples y grandes")
+                onClicked: cfg.imagenes = !cfg.imagenes
+            }
+            BotonG { width: parent.width; text: "Historial"; onClicked: { r.menuAbierto = false; r.verHistorial = true } }
+            BotonG {
+                width: parent.width
+                visible: r.rol === "anfitrion"
+                text: "Empezar partida nueva"
+                borde: r.cAmarillo
+                onClicked: r.partidaNueva()
+            }
+            BotonG { width: parent.width; text: "Salir de la mesa"; borde: r.cRojo; onClicked: r.salir() }
+            BotonG { width: parent.width; text: "Volver al juego"; borde: r.cVerde; onClicked: r.menuAbierto = false }
+        }
+    }
+
+    // ---------- Historial ----------
+    Rectangle {
+        visible: r.verHistorial && r.rol !== ""
+        anchors.fill: parent
+        anchors.topMargin: r.SafeArea.margins.top
+        anchors.bottomMargin: r.SafeArea.margins.bottom
+        color: "#000000"
+        z: 11
+        BotonG {
+            id: btnCerrarHist
+            x: r.m; y: r.m
+            text: "Cerrar historial"
+            onClicked: r.verHistorial = false
+        }
+        ListView {
+            anchors.top: btnCerrarHist.bottom
+            anchors.topMargin: r.m
+            anchors.bottom: parent.bottom
+            x: r.m
+            width: parent.width - r.m * 2
+            clip: true
+            spacing: r.m * 0.5
+            model: r.estado ? r.estado.historial.slice().reverse() : []
+            delegate: Text {
+                required property string modelData
+                width: ListView.view.width
+                wrapMode: Text.WordWrap
+                color: "#ffffff"
+                font.pixelSize: r.f * 0.85
+                font.bold: true
+                text: modelData
+            }
+        }
+    }
+
+    // ---------- Componentes ----------
+    component Etiqueta: Text {
+        color: "#e0e0e0"
+        font.pixelSize: r.f * 0.75
+        font.bold: true
+        wrapMode: Text.WordWrap
+        width: parent ? parent.width : implicitWidth
+    }
+
+    component BotonG: Button {
+        id: bg
+        property color borde: "#ffffff"
+        font.pixelSize: r.f * 0.85
+        font.bold: true
+        padding: r.f * 0.35
+        leftPadding: r.f * 0.6
+        rightPadding: r.f * 0.6
+        contentItem: Text {
+            text: bg.text
+            font: bg.font
+            color: bg.enabled ? "#ffffff" : "#808080"
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: Text.WordWrap
+            Accessible.ignored: true
+        }
+        background: Rectangle {
+            implicitHeight: r.f * 2.2
+            radius: r.f * 0.3
+            color: bg.down ? "#404040" : "#000000"
+            border.color: bg.enabled ? bg.borde : "#606060"
+            border.width: Math.max(2, r.f * 0.12)
+        }
+    }
+
+    component CampoG: TextField {
+        id: cg
+        color: "#ffffff"
+        font.pixelSize: r.f * 0.85
+        font.bold: true
+        placeholderTextColor: "#a0a0a0"
+        selectionColor: "#ffffff"
+        selectedTextColor: "#000000"
+        padding: r.f * 0.35
+        background: Rectangle {
+            implicitHeight: r.f * 2.2
+            radius: r.f * 0.25
+            color: "#000000"
+            border.color: cg.activeFocus ? r.cAmarillo : "#ffffff"
+            border.width: cg.activeFocus ? Math.max(3, r.f * 0.18) : Math.max(2, r.f * 0.1)
+        }
+    }
+
+    // Carta española dibujada (sin imágenes): número grande, palo con dibujo y nombre.
+    component CartaV: Rectangle {
+        id: cv
+        property string carta: ""
+        property bool oculta: false
+        property real w: r.cartaW
+        property color resaltar: "transparent"
+        readonly property string p: carta !== "" ? T.palo(carta) : ""
+        readonly property color tinta: ({ e: "#1340c0", b: "#1b6e2a", o: "#a87400", c: "#c01818" })[p] || "#000000"
+        width: w
+        height: w / 0.66
+        radius: w * 0.08
+        color: oculta ? "#7a1020" : (carta === "" ? "transparent" : "#fffdf5")
+        border.color: resaltar.a > 0 ? resaltar : (carta === "" && !oculta ? "#505050" : "#ffffff")
+        border.width: resaltar.a > 0 ? Math.max(3, w * 0.06) : Math.max(1, w * 0.02)
+
+        // Dorso
+        Rectangle {
+            visible: cv.oculta
+            anchors.fill: parent
+            anchors.margins: cv.w * 0.1
+            radius: cv.radius * 0.6
+            color: "transparent"
+            border.color: "#f0c040"
+            border.width: Math.max(1, cv.w * 0.03)
+        }
+        // Frente con la imagen de imgs/ y el número grande encima
+        Image {
+            id: img
+            anchors.fill: parent
+            anchors.margins: cv.border.width
+            visible: cfg.imagenes && !cv.oculta && cv.carta !== "" && status === Image.Ready
+            source: cfg.imagenes && cv.carta !== "" ? Qt.resolvedUrl("imgs/" + cv.carta + ".png") : ""
+            fillMode: Image.Stretch
+            smooth: true
+            mipmap: true
+            Accessible.ignored: true
+        }
+        Rectangle {
+            visible: img.visible
+            x: cv.border.width
+            y: cv.border.width
+            width: Math.max(numImg.implicitWidth + cv.w * 0.1, cv.w * 0.42)
+            height: numImg.implicitHeight
+            radius: cv.radius * 0.6
+            color: "#fffdf5"
+            border.color: cv.tinta
+            border.width: Math.max(1, cv.w * 0.025)
+            Text {
+                id: numImg
+                anchors.centerIn: parent
+                text: cv.carta !== "" ? T.numero(cv.carta) : ""
+                color: cv.tinta
+                font.pixelSize: cv.height * 0.2
+                font.bold: true
+            }
+        }
+        // Frente simple: número enorme, dibujo del palo y su nombre
+        Column {
+            visible: !cv.oculta && cv.carta !== "" && !img.visible
+            anchors.centerIn: parent
+            spacing: 0
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: cv.carta !== "" ? T.numero(cv.carta) : ""
+                color: cv.tinta
+                font.pixelSize: cv.height * 0.36
+                font.bold: true
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: ({ e: "⚔️", b: "🪵", o: "🪙", c: "🏆" })[cv.p] || ""
+                font.pixelSize: cv.height * 0.2
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: cv.p !== "" ? T.NOMBRE_PALO[cv.p].toUpperCase() : ""
+                color: cv.tinta
+                font.pixelSize: cv.height * 0.11
+                font.bold: true
+            }
+        }
+        Accessible.role: Accessible.StaticText
+        Accessible.name: oculta ? "Carta boca abajo" : (carta !== "" ? T.nombreCarta(carta) : "Lugar vacío")
+    }
+
+    Component.onCompleted: {
+        if (cfg.uid === "") cfg.uid = Date.now().toString(36) + Math.random().toString(36).slice(2, 10)
+        crearVoz()
+    }
+}
