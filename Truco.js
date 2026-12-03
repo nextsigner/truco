@@ -1,5 +1,5 @@
 .pragma library
-// Reglas del Truco argentino para 2 jugadores (sin flor).
+// Reglas del Truco argentino para 2 jugadores, con flor o sin flor.
 //
 // No depende de QML: la usa la app del ANFITRIÓN de la mesa, que es la que
 // reparte, valida cada jugada y calcula los puntos. El resultado (el "estado")
@@ -15,6 +15,7 @@ var NOMBRE_TRUCO = ["", "", "truco", "retruco", "vale cuatro"]   // por valor en
 var NOMBRE_CANTO = { envido: "envido", real: "real envido", falta: "falta envido" }
 var PUNTOS_CANTO = { envido: 2, real: 3 }
 var BAZA = ["primera", "segunda", "tercera"]
+var NOMBRE_FLOR = { flor: "flor", contraflor: "contraflor", resto: "contraflor al resto" }
 
 // ---------- Cartas ----------
 function numero(c) { return parseInt(c, 10) }
@@ -55,6 +56,14 @@ function envidoDe(cartas) {
     return mejor
 }
 
+// Flor: las tres del mismo palo. Vale 20 + los valores de envido de las tres.
+function esFlor(cartas) {
+    return cartas.length === 3 && palo(cartas[0]) === palo(cartas[1]) && palo(cartas[1]) === palo(cartas[2])
+}
+function valorFlor(cartas) {
+    return 20 + envidoCarta(cartas[0]) + envidoCarta(cartas[1]) + envidoCarta(cartas[2])
+}
+
 function mazo() {
     var m = []
     for (var p = 0; p < PALOS.length; p++)
@@ -74,12 +83,13 @@ function mezclar(a) {
 function mayuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1) }
 
 // ---------- Estado ----------
-function nuevaPartida(meta) {
+function nuevaPartida(meta, conFlor) {
     return {
         partida: Math.floor(Math.random() * 1000000000),   // distingue una partida nueva
         version: 0,
         fase: "esperando",          // esperando | jugando | finMano | finPartida | abandonada
         meta: meta === 15 ? 15 : 30,
+        conFlor: conFlor === true,
         jugadores: [],              // [{uid, nombre}]
         puntos: [0, 0],
         numeroMano: 0,
@@ -91,6 +101,7 @@ function nuevaPartida(meta) {
         lideres: [],                // quién empezó cada baza
         turno: 0,
         envido: { estado: "libre", cantos: [], valores: null, resultado: "" },
+        flor: { estado: "libre", cantada: [false, false], valores: null, resultado: "" },
         truco: { valor: 1, puedeSubir: -1 },
         pendiente: null,            // {tipo: "envido"|"truco", de, a, valor}
         trucoEnEspera: null,        // truco cantado que quedó esperando por "el envido está primero"
@@ -159,6 +170,7 @@ function repartir(e) {
     e.lideres = [e.manoDe]
     e.turno = e.manoDe
     e.envido = { estado: "libre", cantos: [], valores: null, resultado: "" }
+    e.flor = { estado: "libre", cantada: [false, false], valores: null, resultado: "" }
     e.truco = { valor: 1, puedeSubir: -1 }
     e.pendiente = null
     e.trucoEnEspera = null
@@ -191,8 +203,26 @@ function puntosFalta(e, gan) {
 }
 
 // ---------- Qué se puede hacer ----------
+function tieneFlor(e, i) {
+    return e.conFlor === true && esFlor(e.iniciales[i])
+}
+
+// Tiene flor y todavía no la cantó: la tiene que cantar antes de tirar su primera carta.
+function florSinCantar(e, i) {
+    return tieneFlor(e, i) && e.flor.estado !== "cerrado" && !e.flor.cantada[i]
+           && e.bazas.length === 0 && e.jugadas[i].length === 0
+}
+
+function puedeCantarFlor(e, i) {
+    if (e.fase !== "jugando" || !florSinCantar(e, i)) return false
+    var p = e.pendiente
+    if (p === null) return e.turno === i
+    // la flor está primero: se puede contestar el envido o el truco con flor
+    return p.a === i && (p.tipo === "envido" || p.tipo === "truco")
+}
+
 function puedeJugar(e, i) {
-    return e.fase === "jugando" && e.pendiente === null && e.turno === i
+    return e.fase === "jugando" && e.pendiente === null && e.turno === i && !florSinCantar(e, i)
 }
 
 function debeResponder(e, i) {
@@ -201,6 +231,7 @@ function debeResponder(e, i) {
 
 function cantosEnvido(e, i) {
     if (e.fase !== "jugando") return []
+    if (florSinCantar(e, i) || e.flor.estado !== "libre") return []   // con flor no se canta envido
     var p = e.pendiente
     if (p && p.tipo === "envido") {
         if (p.a !== i) return []
@@ -246,9 +277,22 @@ function accionesPosibles(e, i) {
     if (e.fase !== "jugando") return L
     var p = e.pendiente
     if (debeResponder(e, i)) {
-        L.push({ accion: "quiero", texto: "Quiero" })
-        L.push({ accion: "noquiero", texto: "No quiero" })
+        if (p.tipo === "flor") {
+            if (p.nivel === "flor") {
+                L.push({ accion: "contraflor", canto: "contraflor", texto: "Contraflor" })
+                L.push({ accion: "contraflor", canto: "resto", texto: "Contraflor al resto" })
+                L.push({ accion: "achico", texto: "Con flor me achico" })
+            } else {
+                L.push({ accion: "quiero", texto: "Quiero" })
+                L.push({ accion: "noquiero", texto: "No quiero" })
+                if (p.nivel === "contraflor") L.push({ accion: "contraflor", canto: "resto", texto: "Contraflor al resto" })
+            }
+        } else if (!(p.tipo === "envido" && florSinCantar(e, i))) {   // con flor, al envido se contesta con flor
+            L.push({ accion: "quiero", texto: "Quiero" })
+            L.push({ accion: "noquiero", texto: "No quiero" })
+        }
     }
+    if (puedeCantarFlor(e, i)) L.push({ accion: "flor", texto: "Flor" })
     var c = cantosEnvido(e, i)
     for (var k = 0; k < c.length; k++)
         L.push({ accion: "envido", canto: c[k], texto: mayuscula(NOMBRE_CANTO[c[k]]) })
@@ -263,6 +307,7 @@ function textoPendiente(e) {
     var p = e.pendiente
     if (!p) return ""
     if (p.tipo === "truco") return nombre(e, p.de) + " cantó " + NOMBRE_TRUCO[p.valor].toUpperCase()
+    if (p.tipo === "flor") return nombre(e, p.de) + " cantó " + NOMBRE_FLOR[p.nivel].toUpperCase()
     var c = e.envido.cantos.map(function (x) { return NOMBRE_CANTO[x] })
     return nombre(e, p.de) + " cantó " + c.join(", ").toUpperCase()
 }
@@ -295,6 +340,7 @@ function aplicarSinAviso(e, i, a) {
         if (e.fase !== "jugando") return "La mano terminó"
         if (p) return "Primero hay que responder: " + textoPendiente(e)
         if (e.turno !== i) return "No es tu turno"
+        if (florSinCantar(e, i)) return "Tenés flor: primero cantala"
         var pos = e.cartas[i].indexOf(a.carta)
         if (pos < 0) return "Esa carta no está en tu mano"
         e.cartas[i].splice(pos, 1)
@@ -322,10 +368,49 @@ function aplicarSinAviso(e, i, a) {
         avisar(e, yo + ": ¡" + (conQuiero ? "Quiero " + NOMBRE_TRUCO[t] : mayuscula(NOMBRE_TRUCO[t])) + "!")
         return ""
     }
+    case "flor": {
+        if (!puedeCantarFlor(e, i)) return "Ahora no se puede cantar flor"
+        if (p && p.tipo === "envido") {
+            e.envido.cantos = []
+            avisar(e, "La flor anula el envido")
+        } else if (p && p.tipo === "truco") {
+            e.trucoEnEspera = p
+            avisar(e, "La flor está primero")
+        }
+        e.envido.estado = "cerrado"
+        e.flor.estado = "cantado"
+        e.flor.cantada[i] = true
+        e.pendiente = null
+        avisar(e, yo + ": ¡Flor!")
+        if (florSinCantar(e, 1 - i))
+            e.pendiente = { tipo: "flor", de: i, a: 1 - i, nivel: "flor" }
+        else
+            cerrarFlor(e, i, 3, yo + " se lleva 3 puntos de flor")
+        return ""
+    }
+    case "contraflor": {
+        var nivel = p && p.tipo === "flor" ? p.nivel : ""
+        if (!debeResponder(e, i) || !((nivel === "flor" && (a.canto === "contraflor" || a.canto === "resto"))
+                                      || (nivel === "contraflor" && a.canto === "resto")))
+            return "Ahora no se puede cantar " + (NOMBRE_FLOR[a.canto] || "eso")
+        e.flor.cantada[i] = true
+        e.pendiente = { tipo: "flor", de: i, a: 1 - i, nivel: a.canto, previo: nivel }
+        avisar(e, yo + ": ¡" + mayuscula(NOMBRE_FLOR[a.canto]) + "!")
+        return ""
+    }
+    case "achico": {
+        if (!debeResponder(e, i) || p.tipo !== "flor" || p.nivel !== "flor") return "Ahora no te podés achicar"
+        e.flor.cantada[i] = true
+        avisar(e, yo + ": Con flor me achico")
+        cerrarFlor(e, p.de, 4, nombre(e, p.de) + " se lleva 4 puntos de flor")
+        return ""
+    }
     case "quiero": {
-        if (!debeResponder(e, i)) return "No hay nada que querer"
+        if (!debeResponder(e, i) || (p.tipo === "flor" && p.nivel === "flor")) return "No hay nada que querer"
+        if (p.tipo === "envido" && florSinCantar(e, i)) return "Tenés flor: cantala"
         avisar(e, yo + ": ¡Quiero!")
-        if (p.tipo === "envido") resolverEnvido(e, true)
+        if (p.tipo === "flor") resolverFlor(e, true)
+        else if (p.tipo === "envido") resolverEnvido(e, true)
         else {
             e.truco.valor = p.valor
             e.truco.puedeSubir = i            // el que quiso es el único que puede subir
@@ -334,9 +419,11 @@ function aplicarSinAviso(e, i, a) {
         return ""
     }
     case "noquiero": {
-        if (!debeResponder(e, i)) return "No hay nada que rechazar"
+        if (!debeResponder(e, i) || (p.tipo === "flor" && p.nivel === "flor")) return "No hay nada que rechazar"
+        if (p.tipo === "envido" && florSinCantar(e, i)) return "Tenés flor: cantala"
         avisar(e, yo + ": No quiero")
-        if (p.tipo === "envido") resolverEnvido(e, false)
+        if (p.tipo === "flor") resolverFlor(e, false)
+        else if (p.tipo === "envido") resolverEnvido(e, false)
         else finMano(e, p.de, e.truco.valor, nombre(e, p.de) + " gana la mano (no le quisieron el " + NOMBRE_TRUCO[p.valor] + ")")
         return ""
     }
@@ -345,6 +432,10 @@ function aplicarSinAviso(e, i, a) {
         if (p && p.tipo === "envido") {
             avisar(e, yo + ": No quiero")
             resolverEnvido(e, false)
+            if (e.fase !== "jugando") return ""
+        } else if (p && p.tipo === "flor") {
+            if (p.nivel === "flor") cerrarFlor(e, p.de, 4, nombre(e, p.de) + " se lleva 4 puntos de flor")
+            else resolverFlor(e, false)
             if (e.fase !== "jugando") return ""
         }
         e.pendiente = null
@@ -379,6 +470,35 @@ function abandonar(e, i) {
     e.resumen = nombre(e, i) + " abandonó la partida"
             + (e.ganador >= 0 ? ". Gana " + nombre(e, e.ganador) : "")
     avisar(e, e.resumen)
+}
+
+// Contraflor o contraflor al resto: querida gana la flor más alta (empate: el mano).
+function resolverFlor(e, quiso) {
+    var p = e.pendiente, gan, pts, txt
+    if (quiso) {
+        var v = [valorFlor(e.iniciales[0]), valorFlor(e.iniciales[1])]
+        gan = v[0] > v[1] ? 0 : (v[1] > v[0] ? 1 : e.manoDe)
+        pts = p.nivel === "resto" ? puntosFalta(e, gan) : 6
+        e.flor.valores = v
+        var m = e.manoDe
+        txt = "Flor: " + nombre(e, m) + " tiene " + v[m] + ", " + nombre(e, 1 - m) + " tiene " + v[1 - m]
+              + ". " + nombre(e, gan) + " gana la flor: +" + pts
+    } else {
+        gan = p.de
+        pts = p.previo === "contraflor" ? 6 : 4
+        txt = nombre(e, gan) + " se lleva " + pts + " puntos de flor"
+    }
+    cerrarFlor(e, gan, pts, txt)
+}
+
+function cerrarFlor(e, gan, pts, txt) {
+    e.flor.estado = "cerrado"
+    e.envido.estado = "cerrado"
+    e.flor.resultado = txt
+    e.pendiente = e.trucoEnEspera
+    e.trucoEnEspera = null
+    avisar(e, txt)
+    sumar(e, gan, pts)
 }
 
 function resolverEnvido(e, quiso) {

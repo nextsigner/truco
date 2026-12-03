@@ -4,7 +4,7 @@ import QtCore
 import QtWebSockets
 import "Truco.js" as T
 
-// Truco argentino para Runik, 2 jugadores, por jsonwss.
+// Truco argentino para Runik, 2 jugadores, con flor o sin flor, por jsonwss.
 //
 // jsonwss solo rebota los JSON a todos los de la sala, así que el que CREA la
 // mesa es el anfitrión: su app tiene las reglas (Truco.js), reparte, valida
@@ -53,7 +53,7 @@ Item {
     readonly property real anchoMesa: apaisado ? width * 0.6 - m * 2 : width - m * 2
     readonly property real cartaH: Math.max(f * 3,
         // la mesa ocupa ~2,7 alturas de carta (rival 0,42 + bazas 2×0,62 + mano 1) + textos
-        Math.min(apaisado ? (altoUtil - f * 3.5) / 2.7 : (altoUtil - f * 13) / 2.7,
+        Math.min(apaisado ? (altoUtil - f * 3.5) / 2.7 : (altoUtil - f * 16) / 2.7,
                  (anchoMesa - m * 4) / 3 / 0.66))
     readonly property real cartaW: cartaH * 0.66
 
@@ -69,6 +69,7 @@ Item {
         property string mesa: "1"
         property string uid: ""
         property int meta: 30
+        property bool conFlor: false
         property bool voz: true
         property bool imagenes: true     // cartas con dibujo (imgs/) o simples
         property string guardado: ""     // partida del anfitrión, para retomarla
@@ -170,10 +171,10 @@ Item {
         let g = null
         try { g = JSON.parse(cfg.guardado) } catch (e) {}
         if (g && g.mesa === nombreMesa() && g.estado && g.estado.fase !== "finPartida" && g.estado.fase !== "abandonada"
-                && g.estado.jugadores && T.indiceDe(g.estado, cfg.uid) === 0) {
+                && g.estado.jugadores && g.estado.flor && T.indiceDe(g.estado, cfg.uid) === 0) {
             est = g.estado                      // se retoma la partida que quedó a medias
         } else {
-            est = T.nuevaPartida(cfg.meta)
+            est = T.nuevaPartida(cfg.meta, cfg.conFlor)
         }
         T.agregarJugador(est, cfg.uid, miNombre())
         rol = "anfitrion"
@@ -215,7 +216,7 @@ Item {
 
     function partidaNueva() {
         if (rol !== "anfitrion") return
-        est = T.nuevaPartida(cfg.meta)
+        est = T.nuevaPartida(cfg.meta, cfg.conFlor)
         T.agregarJugador(est, cfg.uid, miNombre())
         menuAbierto = false
         publicar()          // el rival queda sin lugar y lo vuelve a pedir solo
@@ -383,6 +384,20 @@ Item {
                 onClicked: cfg.meta = cfg.meta === 30 ? 15 : 30
                 Accessible.name: "Partida a " + cfg.meta + " puntos. Tocar para cambiar"
             }
+            BotonG {
+                width: parent.width
+                text: (cfg.conFlor ? "Con flor" : "Sin flor") + " (tocar para cambiar)"
+                onClicked: cfg.conFlor = !cfg.conFlor
+                Accessible.name: (cfg.conFlor ? "Con flor" : "Sin flor") + ". Tocar para cambiar"
+            }
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                color: "#e0e0e0"
+                font.pixelSize: r.f * 0.7
+                font.bold: true
+                text: "Los puntos y la flor los elige el que crea la mesa."
+            }
             Item { width: 1; height: r.f * 0.3 }
             BotonG {
                 width: parent.width
@@ -450,7 +465,8 @@ Item {
                       : !r.estado ? "Mesa " + r.nombreMesa() + ": esperando al anfitrión…"
                       : (r.estado.jugadores.length < 2 ? "Mesa " + r.nombreMesa()
                          : r.nombreLado(r.vista) + " " + r.estado.puntos[r.vista] + "  ·  "
-                           + r.nombreLado(r.rival) + " " + r.estado.puntos[r.rival] + "   (a " + r.estado.meta + ")")
+                           + r.nombreLado(r.rival) + " " + r.estado.puntos[r.rival] + "   (a " + r.estado.meta
+                           + (r.estado.conFlor ? ", con flor)" : ", sin flor)"))
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
             }
@@ -563,7 +579,9 @@ Item {
                     font.pixelSize: r.f * 0.75
                     font.bold: true
                     text: r.estado && r.yo >= 0 ? "Vos" + (r.estado.manoDe === r.yo ? " (mano)" : "")
-                                                  + "  ·  tu envido: " + T.envidoDe(r.estado.iniciales[r.yo]) : ""
+                                                  + (T.tieneFlor(r.estado, r.yo)
+                                                     ? "  ·  ¡tenés FLOR! (" + T.valorFlor(r.estado.iniciales[r.yo]) + ")"
+                                                     : "  ·  tu envido: " + T.envidoDe(r.estado.iniciales[r.yo])) : ""
                 }
             }
 
@@ -574,6 +592,58 @@ Item {
                 y: r.apaisado ? r.m : (zonaMesa.visible ? zonaMesa.y + zonaMesa.height + r.m : r.m)
                 width: r.apaisado ? flick.width * 0.4 - r.m * 2 : flick.width - r.m * 2
                 spacing: r.m
+
+                // Tanteador con fósforos: cuadrados de 5 (4 lados + la diagonal)
+                Column {
+                    id: tanteador
+                    visible: r.estado !== null && r.estado.jugadores.length >= 2
+                    width: parent.width
+                    spacing: r.m * 0.5
+                    readonly property int cuadrados: r.estado ? r.estado.meta / 5 : 6
+                    readonly property real anchoNombre: r.f * 4.2
+                    readonly property real lado: Math.min(r.f * 1.8, (width - anchoNombre - r.m * 2) / (cuadrados + 0.6))
+                    Repeater {
+                        model: 2
+                        Row {
+                            id: filaTantos
+                            required property int index
+                            readonly property int lado_: index === 0 ? r.vista : r.rival
+                            readonly property int pts: r.estado ? r.estado.puntos[lado_] : 0
+                            spacing: r.m * 0.4
+                            Text {
+                                width: tanteador.anchoNombre
+                                anchors.verticalCenter: parent.verticalCenter
+                                elide: Text.ElideRight
+                                color: "#ffffff"
+                                font.pixelSize: r.f * 0.85
+                                font.bold: true
+                                text: r.nombreLado(filaTantos.lado_) + " " + filaTantos.pts
+                            }
+                            Repeater {
+                                model: tanteador.cuadrados
+                                Row {
+                                    id: celda
+                                    required property int index
+                                    spacing: r.m * 0.4
+                                    Cuadrado {
+                                        lado: tanteador.lado
+                                        n: Math.max(0, Math.min(5, filaTantos.pts - celda.index * 5))
+                                    }
+                                    // raya que separa las malas de las buenas (partido a 30)
+                                    Rectangle {
+                                        visible: tanteador.cuadrados === 6 && celda.index === 2
+                                        width: Math.max(2, r.f * 0.1)
+                                        height: tanteador.lado
+                                        color: "#ffffff"
+                                    }
+                                }
+                            }
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: r.nombreLado(lado_) + ": " + pts + (pts === 1 ? " punto" : " puntos")
+                                             + (r.estado && r.estado.meta === 30 ? (pts < 15 ? ", en las malas" : ", en las buenas") : "")
+                        }
+                    }
+                }
 
                 Text {
                     width: parent.width
@@ -685,7 +755,7 @@ Item {
                             text: modelData.texto
                             borde: modelData.accion === "quiero" ? r.cVerde
                                  : (modelData.accion === "noquiero" || modelData.accion === "mazo" ? r.cRojo
-                                 : (modelData.accion === "truco" || modelData.accion === "envido" ? r.cAmarillo : "#ffffff"))
+                                 : (["truco", "envido", "flor", "contraflor", "achico"].indexOf(modelData.accion) >= 0 ? r.cAmarillo : "#ffffff"))
                             onClicked: r.hacer({ accion: modelData.accion, canto: modelData.canto })
                         }
                     }
@@ -850,6 +920,60 @@ Item {
             border.color: cg.activeFocus ? r.cAmarillo : "#ffffff"
             border.width: cg.activeFocus ? Math.max(3, r.f * 0.18) : Math.max(2, r.f * 0.1)
         }
+    }
+
+    // Un fósforo: palito amarillo con la cabeza roja en una punta
+    component Fosforo: Item {
+        id: fo
+        property real largo: 40
+        property real grosor: 4
+        property real cx: 0
+        property real cy: 0
+        width: largo
+        height: grosor * 2.2
+        x: cx - width / 2
+        y: cy - height / 2
+        Rectangle {
+            x: 0
+            anchors.verticalCenter: parent.verticalCenter
+            width: fo.largo - fo.grosor
+            height: fo.grosor
+            radius: fo.grosor * 0.3
+            color: "#f0c040"
+        }
+        Rectangle {
+            x: fo.largo - width
+            anchors.verticalCenter: parent.verticalCenter
+            width: fo.grosor * 2.2
+            height: width
+            radius: width * 0.5
+            color: "#e02020"
+        }
+        Accessible.ignored: true
+    }
+
+    // Cuadrado de 5 fósforos: izquierda, arriba, derecha, abajo y la diagonal
+    component Cuadrado: Item {
+        id: cu
+        property int n: 0
+        property real lado: 40
+        readonly property real g: Math.max(2, lado * 0.075)
+        width: lado
+        height: lado
+        Rectangle {                     // lugar vacío
+            visible: cu.n === 0
+            anchors.fill: parent
+            anchors.margins: cu.g
+            color: "transparent"
+            border.color: "#303030"
+            border.width: 1
+        }
+        Fosforo { visible: cu.n >= 1; largo: cu.lado * 0.95; grosor: cu.g; cx: cu.g * 1.1; cy: cu.lado / 2; rotation: -90 }
+        Fosforo { visible: cu.n >= 2; largo: cu.lado * 0.95; grosor: cu.g; cx: cu.lado / 2; cy: cu.g * 1.1; rotation: 0 }
+        Fosforo { visible: cu.n >= 3; largo: cu.lado * 0.95; grosor: cu.g; cx: cu.lado - cu.g * 1.1; cy: cu.lado / 2; rotation: 90 }
+        Fosforo { visible: cu.n >= 4; largo: cu.lado * 0.95; grosor: cu.g; cx: cu.lado / 2; cy: cu.lado - cu.g * 1.1; rotation: 180 }
+        Fosforo { visible: cu.n >= 5; largo: cu.lado * 1.2; grosor: cu.g; cx: cu.lado / 2; cy: cu.lado / 2; rotation: -45 }
+        Accessible.ignored: true
     }
 
     // Carta española dibujada (sin imágenes): número grande, palo con dibujo y nombre.
