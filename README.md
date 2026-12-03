@@ -22,7 +22,10 @@ cantos se dicen en voz alta ("¡Truco!", "¡Quiero!", "Juan juega el 7 de espada
 - Debajo de tus cartas se ve tu envido.
 - En la mesa, el borde verde marca qué carta ganó cada baza y el amarillo, las pardas.
 - **Menú**: voz sí/no, cartas con dibujo o simples y grandes, historial de la
-  mano, empezar partida nueva (solo el que creó la mesa) y salir.
+  mano, empezar partida nueva (solo el que creó la mesa) y **Abandonar partida**.
+- **Abandonar partida** pide confirmación. El rival recibe un aviso grande (y en voz
+  alta) de que su oponente abandonó y gana la partida. Si el que se queda es el
+  que creó la mesa, puede esperar a otro rival en la misma mesa.
 - Si se corta la conexión, se reconecta sola. Si el que creó la mesa cierra la
   app, al volver a tocar **Crear mesa** con el mismo nombre se retoma la partida.
 - Un tercero que entra a una mesa llena queda mirando.
@@ -63,7 +66,7 @@ anfitrión -> {"app":"truco","t":"error","para":"…","texto":"No es tu turno"}
 ```
 
 Acciones: `jugar` (con `carta`), `envido` (con `canto`: `envido`, `real` o `falta`),
-`truco`, `quiero`, `noquiero`, `mazo`, `siguiente` (repartir otra mano) y `nueva`
+`truco`, `quiero`, `noquiero`, `mazo`, `abandonar`, `siguiente` (repartir otra mano) y `nueva`
 (otra partida). Cartas: número + palo (`e` espada, `b` basto, `o` oro, `c` copa):
 `1e`, `7o`, `12c`.
 

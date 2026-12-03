@@ -35,6 +35,7 @@ Item {
     property string error: ""
     property bool menuAbierto: false
     property bool verHistorial: false
+    property bool confirmarAbandono: false
     property var voz: null
 
     readonly property bool conectado: ws.status === WebSocket.Open
@@ -117,6 +118,11 @@ Item {
         onTriggered: r.pedirLugar()
     }
     Timer {
+        id: tSalir
+        interval: 700
+        onTriggered: r.salir()
+    }
+    Timer {
         id: borrarError
         interval: 5000
         onTriggered: r.error = ""
@@ -163,7 +169,7 @@ Item {
         guardarCampos()
         let g = null
         try { g = JSON.parse(cfg.guardado) } catch (e) {}
-        if (g && g.mesa === nombreMesa() && g.estado && g.estado.fase !== "finPartida"
+        if (g && g.mesa === nombreMesa() && g.estado && g.estado.fase !== "finPartida" && g.estado.fase !== "abandonada"
                 && g.estado.jugadores && T.indiceDe(g.estado, cfg.uid) === 0) {
             est = g.estado                      // se retoma la partida que quedó a medias
         } else {
@@ -184,6 +190,8 @@ Item {
     }
 
     function salir() {
+        tSalir.stop()
+        confirmarAbandono = false
         rol = ""
         menuAbierto = false
         verHistorial = false
@@ -191,6 +199,18 @@ Item {
         estado = null
         est = null
         ultimoAviso = -1
+    }
+
+    // Avisa a todos que abandona y después sale de la mesa
+    function abandonarPartida() {
+        confirmarAbandono = false
+        menuAbierto = false
+        if (estado && yo >= 0 && estado.fase !== "abandonada" && estado.jugadores.length >= 2) {
+            hacer({ accion: "abandonar" })
+            tSalir.restart()        // un momento, para que el aviso llegue al servidor
+        } else {
+            salir()
+        }
     }
 
     function partidaNueva() {
@@ -287,7 +307,7 @@ Item {
     function textoTurno() {
         if (!estado) return ""
         if (estado.fase === "esperando") return "Esperando rival…"
-        if (estado.fase === "finPartida") return estado.resumen
+        if (estado.fase === "finPartida" || estado.fase === "abandonada") return estado.resumen
         if (estado.fase === "finMano") return estado.resumen
         if (estado.pendiente) {
             let p = T.textoPendiente(estado)
@@ -602,6 +622,47 @@ Item {
                     Accessible.name: txtTurno.text
                 }
 
+                // El rival abandonó
+                Rectangle {
+                    width: parent.width
+                    visible: r.estado !== null && r.estado.fase === "abandonada"
+                    height: colAband.height + r.f
+                    radius: r.f * 0.3
+                    color: "#2a0000"
+                    border.color: r.cRojo
+                    border.width: Math.max(3, r.f * 0.15)
+                    Column {
+                        id: colAband
+                        x: r.m; y: r.f * 0.5
+                        width: parent.width - r.m * 2
+                        spacing: r.m
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            color: "#ffffff"
+                            font.pixelSize: r.f * 1.1
+                            font.bold: true
+                            text: r.estado && r.estado.fase === "abandonada"
+                                  ? (r.estado.abandono === r.yo ? "Abandonaste la partida."
+                                     : T.nombre(r.estado, r.estado.abandono) + " abandonó la partida."
+                                       + (r.estado.ganador === r.yo ? " ¡Ganaste vos!" : ""))
+                                  : ""
+                        }
+                        BotonG {
+                            width: parent.width
+                            visible: r.rol === "anfitrion" && r.estado !== null && r.estado.abandono !== r.yo
+                            text: "Esperar otro rival en esta mesa"
+                            borde: r.cVerde
+                            onClicked: r.partidaNueva()
+                        }
+                        BotonG {
+                            width: parent.width
+                            text: "Volver al inicio"
+                            onClicked: r.salir()
+                        }
+                    }
+                }
+
                 // Lo último que pasó
                 Text {
                     width: parent.width
@@ -649,7 +710,7 @@ Item {
         anchors.fill: parent
         color: "#e6000000"
         z: 10
-        MouseArea { anchors.fill: parent; onClicked: r.menuAbierto = false }
+        MouseArea { anchors.fill: parent; onClicked: { r.menuAbierto = false; r.confirmarAbandono = false } }
         Column {
             anchors.centerIn: parent
             width: Math.min(parent.width - r.f * 2, r.f * 20)
@@ -668,8 +729,38 @@ Item {
                 borde: r.cAmarillo
                 onClicked: r.partidaNueva()
             }
-            BotonG { width: parent.width; text: "Salir de la mesa"; borde: r.cRojo; onClicked: r.salir() }
-            BotonG { width: parent.width; text: "Volver al juego"; borde: r.cVerde; onClicked: r.menuAbierto = false }
+            BotonG {
+                width: parent.width
+                visible: !r.confirmarAbandono
+                text: "Abandonar partida"
+                borde: r.cRojo
+                onClicked: r.confirmarAbandono = true
+            }
+            Text {
+                width: parent.width
+                visible: r.confirmarAbandono
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+                color: "#ffffff"
+                font.pixelSize: r.f
+                font.bold: true
+                text: "¿Seguro que querés abandonar? Tu rival va a ganar la partida."
+            }
+            BotonG {
+                width: parent.width
+                visible: r.confirmarAbandono
+                text: "Sí, abandonar"
+                borde: r.cRojo
+                onClicked: r.abandonarPartida()
+            }
+            BotonG {
+                width: parent.width
+                visible: r.confirmarAbandono
+                text: "No, seguir jugando"
+                borde: r.cVerde
+                onClicked: { r.confirmarAbandono = false; r.menuAbierto = false }
+            }
+            BotonG { width: parent.width; visible: !r.confirmarAbandono; text: "Volver al juego"; borde: r.cVerde; onClicked: r.menuAbierto = false }
         }
     }
 
@@ -801,9 +892,9 @@ Item {
         }
         Rectangle {
             visible: img.visible
-            x: cv.border.width
+            x: cv.width - width - cv.border.width
             y: cv.border.width
-            width: Math.max(numImg.implicitWidth + cv.w * 0.1, cv.w * 0.42)
+            width: Math.max(numImg.implicitWidth + cv.w * 0.075, cv.w * 0.315)
             height: numImg.implicitHeight
             radius: cv.radius * 0.6
             color: "#fffdf5"
@@ -814,7 +905,7 @@ Item {
                 anchors.centerIn: parent
                 text: cv.carta !== "" ? T.numero(cv.carta) : ""
                 color: cv.tinta
-                font.pixelSize: cv.height * 0.2
+                font.pixelSize: cv.height * 0.15
                 font.bold: true
             }
         }

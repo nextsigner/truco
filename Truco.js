@@ -78,7 +78,7 @@ function nuevaPartida(meta) {
     return {
         partida: Math.floor(Math.random() * 1000000000),   // distingue una partida nueva
         version: 0,
-        fase: "esperando",          // esperando | jugando | finMano | finPartida
+        fase: "esperando",          // esperando | jugando | finMano | finPartida | abandonada
         meta: meta === 15 ? 15 : 30,
         jugadores: [],              // [{uid, nombre}]
         puntos: [0, 0],
@@ -98,7 +98,8 @@ function nuevaPartida(meta) {
         resumen: "",
         aviso: { n: 0, texto: "" }, // lo último que pasó (para anunciarlo en voz alta)
         historial: [],
-        ganador: -1
+        ganador: -1,
+        abandono: -1                // quién abandonó la partida
     }
 }
 
@@ -269,8 +270,17 @@ function textoPendiente(e) {
 // ---------- Jugadas ----------
 // Aplica la acción del jugador i. Devuelve "" si salió bien, o el motivo del error.
 function aplicar(e, i, a) {
-    if (i < 0 || i > 1 || e.jugadores.length < 2) return "Todavía no hay dos jugadores"
     if (!a || typeof a.accion !== "string") return "Acción inválida"
+    if (a.accion === "abandonar") {                     // se puede en cualquier momento
+        if (i < 0 || i >= e.jugadores.length) return "No estás en la mesa"
+        if (e.fase === "abandonada") return ""
+        empezarCambio(e)
+        abandonar(e, i)
+        terminarCambio(e)
+        return ""
+    }
+    if (i < 0 || i > 1 || e.jugadores.length < 2) return "Todavía no hay dos jugadores"
+    if (e.fase === "abandonada") return "La partida fue abandonada"
     empezarCambio(e)
     var err = aplicarSinAviso(e, i, a)
     terminarCambio(e)
@@ -357,6 +367,18 @@ function aplicarSinAviso(e, i, a) {
         return ""
     }
     return "Acción desconocida: " + a.accion
+}
+
+// Un jugador abandona: la partida termina y los demás quedan avisados.
+function abandonar(e, i) {
+    e.fase = "abandonada"
+    e.abandono = i
+    e.pendiente = null
+    e.trucoEnEspera = null
+    e.ganador = e.jugadores.length === 2 ? 1 - i : -1
+    e.resumen = nombre(e, i) + " abandonó la partida"
+            + (e.ganador >= 0 ? ". Gana " + nombre(e, e.ganador) : "")
+    avisar(e, e.resumen)
 }
 
 function resolverEnvido(e, quiso) {
