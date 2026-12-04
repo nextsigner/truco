@@ -64,6 +64,22 @@ function valorFlor(cartas) {
     return 20 + envidoCarta(cartas[0]) + envidoCarta(cartas[1]) + envidoCarta(cartas[2])
 }
 
+// Las cartas que forman el tanto: el mejor par del mismo palo, o la carta más alta.
+function cartasDelTanto(cartas) {
+    var par = null, v = -1
+    for (var i = 0; i < cartas.length; i++)
+        for (var j = i + 1; j < cartas.length; j++)
+            if (palo(cartas[i]) === palo(cartas[j]) && 20 + envidoCarta(cartas[i]) + envidoCarta(cartas[j]) > v) {
+                v = 20 + envidoCarta(cartas[i]) + envidoCarta(cartas[j])
+                par = [cartas[i], cartas[j]]
+            }
+    if (par) return par
+    var alta = cartas[0]
+    for (var k = 1; k < cartas.length; k++)
+        if (envidoCarta(cartas[k]) > envidoCarta(alta)) alta = cartas[k]
+    return [alta]
+}
+
 function mazo() {
     var m = []
     for (var p = 0; p < PALOS.length; p++)
@@ -100,7 +116,7 @@ function nuevaPartida(meta, conFlor) {
         bazas: [],                  // ganador de cada baza: 0, 1 o -1 (parda)
         lideres: [],                // quién empezó cada baza
         turno: 0,
-        envido: { estado: "libre", cantos: [], valores: null, resultado: "" },
+        envido: nuevoEnvido(),
         flor: { estado: "libre", cantada: [false, false], valores: null, resultado: "" },
         truco: { valor: 1, puedeSubir: -1 },
         pendiente: null,            // {tipo: "envido"|"truco", de, a, valor}
@@ -112,6 +128,18 @@ function nuevaPartida(meta, conFlor) {
         ganador: -1,
         abandono: -1                // quién abandonó la partida
     }
+}
+
+// estado: libre | cantado | tantos (se cantan los tantos) | porMostrar | cerrado
+function nuevoEnvido() {
+    return { estado: "libre", cantos: [], valores: null, resultado: "", ganador: -1, dicho: [-1, -1] }
+}
+
+// Puntos que vale el envido querido para quien se lo lleve
+function puntosEnvido(e, quien) {
+    var c = e.envido.cantos
+    if (c.indexOf("falta") >= 0) return puntosFalta(e, quien)
+    return c.reduce(function (s, x) { return s + PUNTOS_CANTO[x] }, 0)
 }
 
 function nombre(e, i) { return e.jugadores[i] ? e.jugadores[i].nombre : ("Jugador " + (i + 1)) }
@@ -169,7 +197,7 @@ function repartir(e) {
     e.bazas = []
     e.lideres = [e.manoDe]
     e.turno = e.manoDe
-    e.envido = { estado: "libre", cantos: [], valores: null, resultado: "" }
+    e.envido = nuevoEnvido()
     e.flor = { estado: "libre", cantada: [false, false], valores: null, resultado: "" }
     e.truco = { valor: 1, puedeSubir: -1 }
     e.pendiente = null
@@ -265,17 +293,37 @@ function proximoTruco(e, i) {
 }
 
 function puedeIrseAlMazo(e, i) {
-    return e.fase === "jugando" && ((e.pendiente === null && e.turno === i) || debeResponder(e, i))
+    return e.fase === "jugando" && ((e.pendiente === null && e.turno === i)
+                                    || (debeResponder(e, i) && e.pendiente.tipo !== "tantos"))
+}
+
+// El que ganó el envido y todavía tiene que mostrar los tantos
+function debeMostrar(e, i) {
+    return e.envido.estado === "porMostrar" && e.envido.ganador === i
 }
 
 // Botones que hay que mostrarle al jugador i (las cartas se manejan aparte)
 function accionesPosibles(e, i) {
     var L = []
     if (i < 0) return L
-    if (e.fase === "finMano") return [{ accion: "siguiente", texto: "Repartir otra mano" }]
+    if (e.fase === "finMano") {
+        if (debeMostrar(e, i))
+            L.push({ accion: "mostrar", texto: "Mostrar los tantos (" + envidoDe(e.iniciales[i]) + ")" })
+        L.push({ accion: "siguiente", texto: "Repartir otra mano" })
+        return L
+    }
     if (e.fase === "finPartida") return [{ accion: "nueva", texto: "Jugar otra partida" }]
     if (e.fase !== "jugando") return L
     var p = e.pendiente
+    if (debeResponder(e, i) && p.tipo === "tantos") {
+        var mio = envidoDe(e.iniciales[i])
+        if (i === e.manoDe) L.push({ accion: "tantos", texto: "Tengo " + mio })
+        else {
+            if (mio > e.envido.dicho[e.manoDe]) L.push({ accion: "tantos", texto: mio + " son mejores" })
+            L.push({ accion: "sonbuenas", texto: "Son buenas" })
+        }
+        return L
+    }
     if (debeResponder(e, i)) {
         if (p.tipo === "flor") {
             if (p.nivel === "flor") {
@@ -308,6 +356,9 @@ function textoPendiente(e) {
     if (!p) return ""
     if (p.tipo === "truco") return nombre(e, p.de) + " cantó " + NOMBRE_TRUCO[p.valor].toUpperCase()
     if (p.tipo === "flor") return nombre(e, p.de) + " cantó " + NOMBRE_FLOR[p.nivel].toUpperCase()
+    if (p.tipo === "tantos")
+        return p.a === e.manoDe ? "Envido querido: " + nombre(e, p.a) + " canta los tantos"
+                                : nombre(e, e.manoDe) + " tiene " + e.envido.dicho[e.manoDe]
     var c = e.envido.cantos.map(function (x) { return NOMBRE_CANTO[x] })
     return nombre(e, p.de) + " cantó " + c.join(", ").toUpperCase()
 }
@@ -444,8 +495,48 @@ function aplicarSinAviso(e, i, a) {
         finMano(e, 1 - i, e.truco.valor, nombre(e, 1 - i) + " gana la mano")
         return ""
     }
+    case "tantos": {
+        if (!debeResponder(e, i) || p.tipo !== "tantos") return "Ahora no se cantan los tantos"
+        var v = envidoDe(e.iniciales[i])
+        if (i === e.manoDe) {
+            e.envido.dicho[i] = v
+            avisar(e, yo + ": Tengo " + v)
+            e.pendiente = { tipo: "tantos", de: i, a: 1 - i }
+            return ""
+        }
+        if (v <= e.envido.dicho[e.manoDe]) return "Tus tantos no son mejores: decí son buenas"
+        e.envido.dicho[i] = v
+        avisar(e, yo + ": " + v + " son mejores")
+        cerrarTantos(e, i)
+        return ""
+    }
+    case "sonbuenas": {
+        if (!debeResponder(e, i) || p.tipo !== "tantos" || i === e.manoDe) return "Ahora no se dice son buenas"
+        avisar(e, yo + ": Son buenas")
+        cerrarTantos(e, e.manoDe)
+        return ""
+    }
+    case "mostrar": {
+        if (e.fase !== "finMano") return "Los tantos se muestran al final de la mano"
+        if (!debeMostrar(e, i)) return "No tenés tantos para mostrar"
+        var tanto = envidoDe(e.iniciales[i])
+        var pm = puntosEnvido(e, i)
+        e.envido.estado = "cerrado"
+        e.envido.mostradas = cartasDelTanto(e.iniciales[i])
+        avisar(e, yo + " muestra " + e.envido.mostradas.map(nombreCarta).join(" y ") + ": " + tanto
+                  + ". Se lleva el envido: +" + pm)
+        sumar(e, i, pm)
+        return ""
+    }
     case "siguiente":
         if (e.fase !== "finMano") return "La mano no terminó"
+        if (e.envido.estado === "porMostrar") {           // no mostró: los puntos son del otro
+            var gano = e.envido.ganador, otro = 1 - gano
+            var po = puntosEnvido(e, otro)
+            e.envido.estado = "cerrado"
+            avisar(e, nombre(e, gano) + " no mostró los tantos: los " + po + " puntos del envido son para " + nombre(e, otro))
+            if (sumar(e, otro, po)) return ""
+        }
         repartir(e)
         return ""
     case "nueva":
@@ -504,14 +595,11 @@ function cerrarFlor(e, gan, pts, txt) {
 function resolverEnvido(e, quiso) {
     var c = e.envido.cantos, p = e.pendiente, gan, pts, txt
     if (quiso) {
-        var v = [envidoDe(e.iniciales[0]), envidoDe(e.iniciales[1])]
-        gan = v[0] > v[1] ? 0 : (v[1] > v[0] ? 1 : e.manoDe)    // empate: gana el mano
-        if (c.indexOf("falta") >= 0) pts = puntosFalta(e, gan)
-        else pts = c.reduce(function (s, x) { return s + PUNTOS_CANTO[x] }, 0)
-        e.envido.valores = v
-        var m = e.manoDe
-        txt = nombre(e, m) + " tiene " + v[m] + ", " + nombre(e, 1 - m) + " tiene " + v[1 - m]
-              + ". " + nombre(e, gan) + " gana el envido: +" + pts
+        // Se cantan los tantos: primero el mano, después el otro dice "son buenas" o los suyos
+        e.envido.estado = "tantos"
+        e.pendiente = { tipo: "tantos", de: 1 - e.manoDe, a: e.manoDe }
+        avisar(e, "Canta los tantos " + nombre(e, e.manoDe))
+        return
     } else {
         gan = p.de
         pts = 1
@@ -524,6 +612,16 @@ function resolverEnvido(e, quiso) {
     e.trucoEnEspera = null
     avisar(e, txt)
     sumar(e, gan, pts)
+}
+
+// Terminó el canto de los tantos: el ganador los muestra al final de la mano
+function cerrarTantos(e, gan) {
+    e.envido.ganador = gan
+    e.envido.estado = "porMostrar"
+    e.envido.resultado = nombre(e, gan) + " gana el envido"
+    e.pendiente = e.trucoEnEspera
+    e.trucoEnEspera = null
+    avisar(e, e.envido.resultado + ": al final de la mano tiene que mostrar los tantos")
 }
 
 // Quién gana la mano según las bazas (null = todavía no se sabe)

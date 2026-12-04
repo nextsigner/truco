@@ -43,6 +43,12 @@ cantos se dicen en voz alta ("¡Truco!", "¡Quiero!", "Juan juega el 7 de espada
   (si va en malas, el que gana la falta gana el partido). Se puede encadenar
   envido-envido, envido-real, etc. No querido: los puntos de lo ya cantado, o 1.
   Empate: gana el mano.
+- **Los tantos**: cuando se quiere el envido, el mano canta los suyos (**Tengo 28**)
+  y el otro dice **Son buenas** o, si tiene más, **33 son mejores**. La app solo
+  ofrece los tantos verdaderos de cada uno.
+- **Mostrar los tantos**: el que ganó el envido tiene que tocar **Mostrar los tantos**
+  al final de la mano. Recién ahí se anotan los puntos del envido. Si alguien toca
+  **Repartir otra mano** antes de que los muestre, los puntos van para el que perdió el envido.
 - **El envido está primero**: si te cantan truco antes de tirar tu primera
   carta, podés contestar con envido.
 - **Truco** 2, **Retruco** 3, **Vale cuatro** 4. Solo puede subir el que quiso el
@@ -79,7 +85,7 @@ anfitrión -> {"app":"truco","t":"error","para":"…","texto":"No es tu turno"}
 ```
 
 Acciones: `jugar` (con `carta`), `envido` (con `canto`: `envido`, `real` o `falta`),
-`truco`, `flor`, `contraflor` (con `canto`: `contraflor` o `resto`), `achico`,
+`truco`, `tantos`, `sonbuenas`, `mostrar`, `flor`, `contraflor` (con `canto`: `contraflor` o `resto`), `achico`,
 `quiero`, `noquiero`, `mazo`, `abandonar`, `siguiente` (repartir otra mano) y `nueva`
 (otra partida). Cartas: número + palo (`e` espada, `b` basto, `o` oro, `c` copa):
 `1e`, `7o`, `12c`.

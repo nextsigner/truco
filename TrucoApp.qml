@@ -51,9 +51,14 @@ Item {
     readonly property bool apaisado: width > height * 1.2
     readonly property real altoUtil: height - r.SafeArea.margins.top - r.SafeArea.margins.bottom - barra.height - m * 2
     readonly property real anchoMesa: apaisado ? width * 0.6 - m * 2 : width - m * 2
+    readonly property real altoBoton: f * 1.85
+    // Parado, debajo de la mesa va la info: tanteador, turno (hasta 2 renglones),
+    // mensaje (hasta 2 renglones) y hasta 3 filas de botones.
+    readonly property real reservaInfo: tanteador.height + f * (0.95 * 1.3 * 2 + 0.5) + f * (0.8 * 1.3 * 2)
+                                        + 3 * (altoBoton + m * 0.6) + m * 0.6 * 5
     readonly property real cartaH: Math.max(f * 3,
-        // la mesa ocupa ~2,7 alturas de carta (rival 0,42 + bazas 2×0,62 + mano 1) + textos
-        Math.min(apaisado ? (altoUtil - f * 3.5) / 2.7 : (altoUtil - f * 16) / 2.7,
+        // la mesa ocupa ~2,5 alturas de carta (rival 0,32 + bazas 2×0,6 + mano 1) + textos
+        Math.min(apaisado ? (altoUtil - f * 3) / 2.52 : (altoUtil - reservaInfo - f * 2.8) / 2.52,
                  (anchoMesa - m * 4) / 3 / 0.66))
     readonly property real cartaW: cartaH * 0.66
 
@@ -171,7 +176,7 @@ Item {
         let g = null
         try { g = JSON.parse(cfg.guardado) } catch (e) {}
         if (g && g.mesa === nombreMesa() && g.estado && g.estado.fase !== "finPartida" && g.estado.fase !== "abandonada"
-                && g.estado.jugadores && g.estado.flor && T.indiceDe(g.estado, cfg.uid) === 0) {
+                && g.estado.jugadores && g.estado.flor && g.estado.envido && g.estado.envido.dicho && T.indiceDe(g.estado, cfg.uid) === 0) {
             est = g.estado                      // se retoma la partida que quedó a medias
         } else {
             est = T.nuevaPartida(cfg.meta, cfg.conFlor)
@@ -309,7 +314,17 @@ Item {
         if (!estado) return ""
         if (estado.fase === "esperando") return "Esperando rival…"
         if (estado.fase === "finPartida" || estado.fase === "abandonada") return estado.resumen
-        if (estado.fase === "finMano") return estado.resumen
+        if (estado.fase === "finMano") {
+            if (estado.envido.estado !== "porMostrar") return estado.resumen
+            return estado.resumen + (estado.envido.ganador === yo
+                   ? ". ¡Mostrá tus tantos antes de repartir!"
+                   : ". " + T.nombre(estado, estado.envido.ganador) + " tiene que mostrar los tantos")
+        }
+        if (estado.pendiente && estado.pendiente.tipo === "tantos") {
+            let pt = T.textoPendiente(estado)
+            if (estado.pendiente.a !== yo) return pt + "…"
+            return yo === estado.manoDe ? "Envido querido: cantá tus tantos" : pt + ". ¿Son buenas?"
+        }
         if (estado.pendiente) {
             let p = T.textoPendiente(estado)
             return estado.pendiente.a === yo ? p + ". ¿Querés?" : p + ". Esperando respuesta…"
@@ -496,7 +511,7 @@ Item {
                 visible: r.estado !== null && r.estado.fase !== "esperando"
                 x: r.apaisado ? r.m + (r.anchoMesa - width) / 2 : (flick.width - width) / 2
                 y: r.m
-                spacing: r.m
+                spacing: r.m * 0.6
 
                 // Rival
                 Row {
@@ -511,7 +526,7 @@ Item {
                     }
                     Repeater {
                         model: r.estado ? r.estado.cartas[r.rival].length : 0
-                        CartaV { oculta: true; w: r.cartaW * 0.42; Accessible.ignored: true }
+                        CartaV { oculta: true; w: r.cartaW * 0.32; Accessible.ignored: true }
                     }
                     Accessible.role: Accessible.StaticText
                     Accessible.name: r.estado ? r.nombreLado(r.rival) + " tiene " + r.estado.cartas[r.rival].length + " cartas" : ""
@@ -532,12 +547,12 @@ Item {
                             spacing: r.m * 0.5
                             CartaV {
                                 carta: colBaza.cr
-                                w: r.cartaW * 0.62
+                                w: r.cartaW * 0.6
                                 resaltar: colBaza.gano === r.rival ? r.cVerde : (colBaza.gano === -1 ? r.cAmarillo : "transparent")
                             }
                             CartaV {
                                 carta: colBaza.cy
-                                w: r.cartaW * 0.62
+                                w: r.cartaW * 0.6
                                 resaltar: colBaza.gano === r.vista ? r.cVerde : (colBaza.gano === -1 ? r.cAmarillo : "transparent")
                             }
                             Accessible.role: Accessible.StaticText
@@ -591,7 +606,7 @@ Item {
                 x: r.apaisado ? flick.width * 0.6 + r.m : r.m
                 y: r.apaisado ? r.m : (zonaMesa.visible ? zonaMesa.y + zonaMesa.height + r.m : r.m)
                 width: r.apaisado ? flick.width * 0.4 - r.m * 2 : flick.width - r.m * 2
-                spacing: r.m
+                spacing: r.m * 0.6
 
                 // Tanteador con fósforos: cuadrados de 5 (4 lados + la diagonal)
                 Column {
@@ -601,7 +616,7 @@ Item {
                     spacing: r.m * 0.5
                     readonly property int cuadrados: r.estado ? r.estado.meta / 5 : 6
                     readonly property real anchoNombre: r.f * 4.2
-                    readonly property real lado: Math.min(r.f * 1.8, (width - anchoNombre - r.m * 2) / (cuadrados + 0.6))
+                    readonly property real lado: Math.min(r.f * 1.4, (width - anchoNombre - r.m * 2) / (cuadrados + 0.6))
                     Repeater {
                         model: 2
                         Row {
@@ -673,18 +688,20 @@ Item {
                 Rectangle {
                     width: parent.width
                     visible: r.estado !== null && r.estado.fase !== "esperando"
-                    height: txtTurno.paintedHeight + r.f * 0.6
+                    height: txtTurno.paintedHeight + r.f * 0.5
                     radius: r.f * 0.3
                     color: r.estado && r.estado.pendiente && r.estado.pendiente.a === r.yo ? "#3a2a00" : "#141414"
                     border.color: r.estado && r.estado.pendiente && r.estado.pendiente.a === r.yo ? r.cAmarillo : "#ffffff"
                     border.width: 2
                     Text {
                         id: txtTurno
-                        x: r.m; y: r.f * 0.3
+                        x: r.m; y: r.f * 0.25
                         width: parent.width - r.m * 2
                         wrapMode: Text.WordWrap
+                        maximumLineCount: 3
+                        elide: Text.ElideRight
                         color: "#ffffff"
-                        font.pixelSize: r.f * 1.05
+                        font.pixelSize: r.f * 0.95
                         font.bold: true
                         text: r.textoTurno()
                     }
@@ -738,8 +755,10 @@ Item {
                     width: parent.width
                     visible: r.estado !== null && r.estado.fase !== "esperando" && r.estado.mensaje !== ""
                     wrapMode: Text.WordWrap
+                    maximumLineCount: 2            // completo en el Historial
+                    elide: Text.ElideRight
                     color: r.cAmarillo
-                    font.pixelSize: r.f * 0.85
+                    font.pixelSize: r.f * 0.8
                     font.bold: true
                     text: r.estado ? r.estado.mensaje : ""
                 }
@@ -747,13 +766,13 @@ Item {
                 // Botones de cantos y respuestas
                 Flow {
                     width: parent.width
-                    spacing: r.m
+                    spacing: r.m * 0.6
                     Repeater {
                         model: r.acciones
                         BotonG {
                             required property var modelData
                             text: modelData.texto
-                            borde: modelData.accion === "quiero" ? r.cVerde
+                            borde: modelData.accion === "quiero" || modelData.accion === "mostrar" ? r.cVerde
                                  : (modelData.accion === "noquiero" || modelData.accion === "mazo" ? r.cRojo
                                  : (["truco", "envido", "flor", "contraflor", "achico"].indexOf(modelData.accion) >= 0 ? r.cAmarillo : "#ffffff"))
                             onClicked: r.hacer({ accion: modelData.accion, canto: modelData.canto })
@@ -881,9 +900,9 @@ Item {
     component BotonG: Button {
         id: bg
         property color borde: "#ffffff"
-        font.pixelSize: r.f * 0.85
+        font.pixelSize: r.f * 0.8
         font.bold: true
-        padding: r.f * 0.35
+        padding: r.f * 0.25
         leftPadding: r.f * 0.6
         rightPadding: r.f * 0.6
         contentItem: Text {
@@ -896,7 +915,7 @@ Item {
             Accessible.ignored: true
         }
         background: Rectangle {
-            implicitHeight: r.f * 2.2
+            implicitHeight: r.altoBoton
             radius: r.f * 0.3
             color: bg.down ? "#404040" : "#000000"
             border.color: bg.enabled ? bg.borde : "#606060"
