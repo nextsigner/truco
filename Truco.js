@@ -99,13 +99,14 @@ function mezclar(a) {
 function mayuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1) }
 
 // ---------- Estado ----------
-function nuevaPartida(meta, conFlor) {
+function nuevaPartida(meta, conFlor, faltas) {
     return {
         partida: Math.floor(Math.random() * 1000000000),   // distingue una partida nueva
         version: 0,
         fase: "esperando",          // esperando | jugando | finMano | finPartida | abandonada
         meta: meta === 15 ? 15 : 30,
         conFlor: conFlor === true,
+        faltas: faltas === 1 ? 1 : 2,   // falta envido: 1 falta (gana la partida) o 2 faltas
         jugadores: [],              // [{uid, nombre}]
         puntos: [0, 0],
         numeroMano: 0,
@@ -222,12 +223,33 @@ function sumar(e, j, pts) {
     return false
 }
 
-// Falta envido: si el que va ganando está "en malas" (menos de 15 en un partido a 30),
-// el que gana el envido gana el partido; si no, lo que le falta al que va ganando.
+// Falta envido (y contraflor al resto):
+// - A una falta: el que la gana gana la partida, en cualquier momento.
+// - A dos faltas: si los dos están en las malas (menos de 15 en un partido a 30),
+//   la falta lleva al ganador a 15 (pasa a las buenas); si no, se lleva lo que
+//   le falta al que va ganando.
 function puntosFalta(e, gan) {
-    var max = Math.max(e.puntos[0], e.puntos[1])
-    if (e.meta === 30 && max < 15) return e.meta - e.puntos[gan]
-    return e.meta - max
+    if (e.faltas === 1) return e.meta - e.puntos[gan]
+    if (e.meta === 30 && e.puntos[0] < 15 && e.puntos[1] < 15) return 15 - e.puntos[gan]
+    return e.meta - Math.max(e.puntos[0], e.puntos[1])
+}
+
+// Las cartas del tanto del jugador i ya quedaron en la mesa: no hace falta mostrarlas
+function tantoEnMesa(e, i) {
+    return cartasDelTanto(e.iniciales[i]).every(function (c) { return e.jugadas[i].indexOf(c) >= 0 })
+}
+
+// Se anotan los puntos del envido al que lo ganó. Devuelve true si se terminó la partida.
+function anotarTantos(e, i, enMesa) {
+    var tanto = envidoDe(e.iniciales[i])
+    var pm = puntosEnvido(e, i)
+    e.envido.estado = "cerrado"
+    e.envido.mostradas = cartasDelTanto(e.iniciales[i])
+    var cartas = e.envido.mostradas.map(nombreCarta).join(" y ")
+    avisar(e, (enMesa ? "Los tantos de " + nombre(e, i) + " están en la mesa (" + cartas + ")"
+                      : nombre(e, i) + " muestra " + cartas)
+              + ": " + tanto + ". Se lleva el envido: +" + pm)
+    return sumar(e, i, pm)
 }
 
 // ---------- Qué se puede hacer ----------
@@ -307,8 +329,12 @@ function accionesPosibles(e, i) {
     var L = []
     if (i < 0) return L
     if (e.fase === "finMano") {
-        if (debeMostrar(e, i))
-            L.push({ accion: "mostrar", texto: "Mostrar los tantos (" + envidoDe(e.iniciales[i]) + ")" })
+        // mientras el ganador del envido no muestre los tantos, nadie puede repartir
+        if (e.envido.estado === "porMostrar") {
+            if (debeMostrar(e, i))
+                L.push({ accion: "mostrar", texto: "Mostrar los tantos (" + envidoDe(e.iniciales[i]) + ")" })
+            return L
+        }
         L.push({ accion: "siguiente", texto: "Repartir otra mano" })
         return L
     }
@@ -519,24 +545,13 @@ function aplicarSinAviso(e, i, a) {
     case "mostrar": {
         if (e.fase !== "finMano") return "Los tantos se muestran al final de la mano"
         if (!debeMostrar(e, i)) return "No tenés tantos para mostrar"
-        var tanto = envidoDe(e.iniciales[i])
-        var pm = puntosEnvido(e, i)
-        e.envido.estado = "cerrado"
-        e.envido.mostradas = cartasDelTanto(e.iniciales[i])
-        avisar(e, yo + " muestra " + e.envido.mostradas.map(nombreCarta).join(" y ") + ": " + tanto
-                  + ". Se lleva el envido: +" + pm)
-        sumar(e, i, pm)
+        anotarTantos(e, i, false)
         return ""
     }
     case "siguiente":
         if (e.fase !== "finMano") return "La mano no terminó"
-        if (e.envido.estado === "porMostrar") {           // no mostró: los puntos son del otro
-            var gano = e.envido.ganador, otro = 1 - gano
-            var po = puntosEnvido(e, otro)
-            e.envido.estado = "cerrado"
-            avisar(e, nombre(e, gano) + " no mostró los tantos: los " + po + " puntos del envido son para " + nombre(e, otro))
-            if (sumar(e, otro, po)) return ""
-        }
+        if (e.envido.estado === "porMostrar")
+            return "Primero " + nombre(e, e.envido.ganador) + " tiene que mostrar los tantos"
         repartir(e)
         return ""
     case "nueva":
@@ -659,5 +674,12 @@ function finMano(e, gan, pts, txt) {
     e.resumen = txt + ": +" + pts + (pts === 1 ? " punto" : " puntos")
     avisar(e, e.resumen)
     e.fase = "finMano"
+    // El envido se anota primero. Si las cartas del tanto ya están en la mesa, no hace
+    // falta mostrarlas; si los puntos de la mano terminan la partida, tampoco.
+    if (e.envido.estado === "porMostrar") {
+        var g = e.envido.ganador
+        if (tantoEnMesa(e, g) || e.puntos[gan] + pts >= e.meta)
+            if (anotarTantos(e, g, tantoEnMesa(e, g))) return
+    }
     sumar(e, gan, pts)
 }

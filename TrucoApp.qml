@@ -75,6 +75,7 @@ Item {
         property string uid: ""
         property int meta: 30
         property bool conFlor: false
+        property int faltas: 2           // falta envido: a una falta o a dos faltas
         property bool voz: true
         property bool imagenes: true     // cartas con dibujo (imgs/) o simples
         property string guardado: ""     // partida del anfitrión, para retomarla
@@ -179,7 +180,7 @@ Item {
                 && g.estado.jugadores && g.estado.flor && g.estado.envido && g.estado.envido.dicho && T.indiceDe(g.estado, cfg.uid) === 0) {
             est = g.estado                      // se retoma la partida que quedó a medias
         } else {
-            est = T.nuevaPartida(cfg.meta, cfg.conFlor)
+            est = T.nuevaPartida(cfg.meta, cfg.conFlor, cfg.faltas)
         }
         T.agregarJugador(est, cfg.uid, miNombre())
         rol = "anfitrion"
@@ -221,7 +222,7 @@ Item {
 
     function partidaNueva() {
         if (rol !== "anfitrion") return
-        est = T.nuevaPartida(cfg.meta, cfg.conFlor)
+        est = T.nuevaPartida(cfg.meta, cfg.conFlor, cfg.faltas)
         T.agregarJugador(est, cfg.uid, miNombre())
         menuAbierto = false
         publicar()          // el rival queda sin lugar y lo vuelve a pedir solo
@@ -317,8 +318,8 @@ Item {
         if (estado.fase === "finMano") {
             if (estado.envido.estado !== "porMostrar") return estado.resumen
             return estado.resumen + (estado.envido.ganador === yo
-                   ? ". ¡Mostrá tus tantos antes de repartir!"
-                   : ". " + T.nombre(estado, estado.envido.ganador) + " tiene que mostrar los tantos")
+                   ? ". ¡Mostrá tus tantos para repartir!"
+                   : ". Esperando que " + T.nombre(estado, estado.envido.ganador) + " muestre los tantos")
         }
         if (estado.pendiente && estado.pendiente.tipo === "tantos") {
             let pt = T.textoPendiente(estado)
@@ -405,13 +406,19 @@ Item {
                 onClicked: cfg.conFlor = !cfg.conFlor
                 Accessible.name: (cfg.conFlor ? "Con flor" : "Sin flor") + ". Tocar para cambiar"
             }
+            BotonG {
+                width: parent.width
+                text: (cfg.faltas === 1 ? "A una falta" : "A dos faltas") + " (tocar para cambiar)"
+                onClicked: cfg.faltas = cfg.faltas === 1 ? 2 : 1
+                Accessible.name: "Falta envido " + (cfg.faltas === 1 ? "a una falta" : "a dos faltas") + ". Tocar para cambiar"
+            }
             Text {
                 width: parent.width
                 wrapMode: Text.WordWrap
                 color: "#e0e0e0"
                 font.pixelSize: r.f * 0.7
                 font.bold: true
-                text: "Los puntos y la flor los elige el que crea la mesa."
+                text: "Los puntos, la flor y las faltas los elige el que crea la mesa."
             }
             Item { width: 1; height: r.f * 0.3 }
             BotonG {

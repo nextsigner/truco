@@ -12,7 +12,8 @@ cantos se dicen en voz alta ("¡Truco!", "¡Quiero!", "Juan juega el 7 de espada
 1. Que jsonwss esté corriendo (por ejemplo en `192.168.1.12`, puerto 8765).
 2. En Runik abrí `https://github.com/nextsigner/truco`.
 3. Poné el servidor (`ws://192.168.1.12:8765`), tu nombre y un nombre de mesa (por ejemplo `1`).
-   El que crea la mesa elige a cuántos puntos y si es **con flor o sin flor**.
+   El que crea la mesa elige a cuántos puntos, si es **con flor o sin flor** y si la
+   falta envido es **a una falta o a dos faltas**.
 4. Uno toca **Crear mesa**. El otro pone **la misma mesa** y toca **Unirme a la mesa**.
 5. Cuando están los dos, se reparte solo.
 
@@ -37,18 +38,23 @@ cantos se dicen en voz alta ("¡Truco!", "¡Quiero!", "Juan juega el 7 de espada
 
 - Mazo español de 40 cartas. De mayor a menor: 1 de espada, 1 de basto, 7 de espada,
   7 de oro, los 3, los 2, 1 de copa y de oro, 12, 11, 10, 7 de copa y de basto, 6, 5, 4.
-- Partida a 30 o a 15, con flor o sin flor (se elige al crear la mesa).
+- Partida a 30 o a 15, con flor o sin flor, a una falta o a dos faltas (se elige al crear la mesa).
 - **Envido**: solo en la primera baza, antes de tirar tu primera carta.
-  Envido 2, Real envido 3, Falta envido: lo que le falta al que va ganando
-  (si va en malas, el que gana la falta gana el partido). Se puede encadenar
+  Envido 2, Real envido 3, Falta envido:
+  - **A una falta**: el que gana la falta gana la partida, en cualquier momento.
+  - **A dos faltas**: si los dos están en las malas (menos de 15 en el partido a 30),
+    la falta lleva al ganador a 15 (pasa a las buenas). Si alguno ya está en las
+    buenas, se lleva lo que le falta al que va ganando. Se puede encadenar
   envido-envido, envido-real, etc. No querido: los puntos de lo ya cantado, o 1.
   Empate: gana el mano.
 - **Los tantos**: cuando se quiere el envido, el mano canta los suyos (**Tengo 28**)
   y el otro dice **Son buenas** o, si tiene más, **33 son mejores**. La app solo
   ofrece los tantos verdaderos de cada uno.
 - **Mostrar los tantos**: el que ganó el envido tiene que tocar **Mostrar los tantos**
-  al final de la mano. Recién ahí se anotan los puntos del envido. Si alguien toca
-  **Repartir otra mano** antes de que los muestre, los puntos van para el que perdió el envido.
+  al final de la mano. Recién ahí se anotan los puntos del envido, y hasta que no los
+  muestre nadie puede tocar **Repartir otra mano**. Si las cartas del tanto ya quedaron
+  en la mesa, se anotan solos, sin mostrar nada. El envido se anota antes que los
+  puntos de la mano.
 - **El envido está primero**: si te cantan truco antes de tirar tu primera
   carta, podés contestar con envido.
 - **Truco** 2, **Retruco** 3, **Vale cuatro** 4. Solo puede subir el que quiso el
