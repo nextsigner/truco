@@ -60,8 +60,12 @@ Si el que creó el servidor sale de la partida o cierra la app, el servidor se a
   envido-envido, envido-real, etc. No querido: los puntos de lo ya cantado, o 1.
   Empate: gana el mano.
 - **Los tantos**: cuando se quiere el envido, el mano canta los suyos (**Tengo 28**)
-  y el otro dice **Son buenas** o, si tiene más, **33 son mejores**. La app solo
-  ofrece los tantos verdaderos de cada uno.
+  y el otro dice **Son buenas** o, si tiene más, **33 son mejores**.
+- **Mentir**: el botón **Mentir** abre todos los tantos que se pueden decir (de 21 a 33;
+  el que contesta, solo los que le ganan a lo que dijo el mano). Si ganás el envido
+  mintiendo, al final de la mano solo podés tocar **No muestro los tantos** y los puntos
+  del envido son para el otro. Lo mismo pasa si las cartas que quedaron en la mesa
+  muestran que no los tenías.
 - **Mostrar los tantos**: el que ganó el envido tiene que tocar **Mostrar los tantos**
   al final de la mano. Recién ahí se anotan los puntos del envido, y hasta que no los
   muestre nadie puede tocar **Repartir otra mano**. Si las cartas del tanto ya quedaron

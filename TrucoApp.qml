@@ -38,6 +38,7 @@ Item {
     property bool menuAbierto: false
     property bool verHistorial: false
     property bool confirmarAbandono: false
+    property bool mentirAbierto: false  // panel con los tantos para mentir
     property var voz: null
     property bool servidorPropio: false // este celular es el servidor (WebSocketServer)
     property var clientesSrv: []        // conexiones al servidor propio
@@ -854,8 +855,11 @@ Item {
                             text: modelData.texto
                             borde: modelData.accion === "quiero" || modelData.accion === "mostrar" ? r.cVerde
                                  : (modelData.accion === "noquiero" || modelData.accion === "mazo" ? r.cRojo
-                                 : (["truco", "envido", "flor", "contraflor", "achico"].indexOf(modelData.accion) >= 0 ? r.cAmarillo : "#ffffff"))
-                            onClicked: r.hacer({ accion: modelData.accion, canto: modelData.canto })
+                                 : (["truco", "envido", "flor", "contraflor", "achico", "mentir"].indexOf(modelData.accion) >= 0 ? r.cAmarillo : "#ffffff"))
+                            onClicked: {
+                                if (modelData.accion === "mentir") r.mentirAbierto = true
+                                else r.hacer({ accion: modelData.accion, canto: modelData.canto })
+                            }
                         }
                     }
                 }
@@ -940,6 +944,68 @@ Item {
                 onClicked: { r.confirmarAbandono = false; r.menuAbierto = false }
             }
             BotonG { width: parent.width; visible: !r.confirmarAbandono; text: "Volver al juego"; borde: r.cVerde; onClicked: r.menuAbierto = false }
+        }
+    }
+
+    // ---------- Mentir los tantos ----------
+    function opcionMentir() {
+        for (let a of acciones) if (a.accion === "mentir") return a
+        return null
+    }
+    Rectangle {
+        id: panelMentir
+        readonly property var op: r.opcionMentir()
+        visible: r.mentirAbierto && op !== null && r.rol !== ""
+        onVisibleChanged: if (!visible) r.mentirAbierto = false
+        anchors.fill: parent
+        color: "#f0000000"
+        z: 10
+        MouseArea { anchors.fill: parent; onClicked: r.mentirAbierto = false }
+        Column {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - r.f * 2, r.f * 20)
+            spacing: r.m * 1.5
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+                color: "#ffffff"
+                font.pixelSize: r.f
+                font.bold: true
+                text: panelMentir.op && panelMentir.op.mano ? "¿Cuántos decís que tenés?"
+                      : "¿Cuántos decís? (tienen que ser más de " + (r.estado ? r.estado.envido.dicho[r.estado.manoDe] : "") + ")"
+            }
+            Grid {
+                id: gridMentir
+                width: parent.width
+                columns: 4
+                spacing: r.m
+                Repeater {
+                    model: panelMentir.op ? panelMentir.op.valores : []
+                    BotonG {
+                        required property var modelData
+                        width: (gridMentir.width - gridMentir.spacing * 3) / 4
+                        text: String(modelData)
+                        font.pixelSize: r.f
+                        borde: r.cAmarillo
+                        Accessible.name: panelMentir.op && panelMentir.op.mano ? "Tengo " + modelData : modelData + " son mejores"
+                        onClicked: {
+                            r.mentirAbierto = false
+                            r.hacer({ accion: "tantos", valor: modelData })
+                        }
+                    }
+                }
+            }
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+                color: "#e0e0e0"
+                font.pixelSize: r.f * 0.75
+                font.bold: true
+                text: "Si ganás el envido mintiendo, al final de la mano no vas a poder mostrar los tantos y los puntos son para tu rival."
+            }
+            BotonG { width: parent.width; text: "Cancelar"; borde: r.cVerde; onClicked: r.mentirAbierto = false }
         }
     }
 

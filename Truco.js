@@ -239,6 +239,20 @@ function tantoEnMesa(e, i) {
     return cartasDelTanto(e.iniciales[i]).every(function (c) { return e.jugadas[i].indexOf(c) >= 0 })
 }
 
+// Ganó el envido diciendo unos tantos que no tiene
+function mintio(e, i) {
+    return e.envido.dicho[i] !== envidoDe(e.iniciales[i])
+}
+
+// El que ganó el envido no puede mostrar los tantos: los puntos son para el otro.
+function perderTantos(e, i, motivo) {
+    var otro = 1 - i
+    var po = puntosEnvido(e, otro)
+    e.envido.estado = "cerrado"
+    avisar(e, motivo + ": los " + po + " puntos del envido son para " + nombre(e, otro))
+    return sumar(e, otro, po)
+}
+
 // Se anotan los puntos del envido al que lo ganó. Devuelve true si se terminó la partida.
 function anotarTantos(e, i, enMesa) {
     var tanto = envidoDe(e.iniciales[i])
@@ -331,8 +345,12 @@ function accionesPosibles(e, i) {
     if (e.fase === "finMano") {
         // mientras el ganador del envido no muestre los tantos, nadie puede repartir
         if (e.envido.estado === "porMostrar") {
-            if (debeMostrar(e, i))
-                L.push({ accion: "mostrar", texto: "Mostrar los tantos (" + envidoDe(e.iniciales[i]) + ")" })
+            if (debeMostrar(e, i)) {
+                if (mintio(e, i))
+                    L.push({ accion: "nomostrar", texto: "No muestro los tantos (dijiste " + e.envido.dicho[i] + ")" })
+                else
+                    L.push({ accion: "mostrar", texto: "Mostrar los tantos (" + envidoDe(e.iniciales[i]) + ")" })
+            }
             return L
         }
         L.push({ accion: "siguiente", texto: "Repartir otra mano" })
@@ -343,11 +361,16 @@ function accionesPosibles(e, i) {
     var p = e.pendiente
     if (debeResponder(e, i) && p.tipo === "tantos") {
         var mio = envidoDe(e.iniciales[i])
+        var desde = 21                                   // se puede mentir de 21 a 33
         if (i === e.manoDe) L.push({ accion: "tantos", texto: "Tengo " + mio })
         else {
             if (mio > e.envido.dicho[e.manoDe]) L.push({ accion: "tantos", texto: mio + " son mejores" })
             L.push({ accion: "sonbuenas", texto: "Son buenas" })
+            desde = Math.max(21, e.envido.dicho[e.manoDe] + 1)
         }
+        var men = []
+        for (var v = desde; v <= 33; v++) if (v !== mio) men.push(v)
+        if (men.length) L.push({ accion: "mentir", texto: "Mentir", valores: men, mano: i === e.manoDe })
         return L
     }
     if (debeResponder(e, i)) {
@@ -524,13 +547,17 @@ function aplicarSinAviso(e, i, a) {
     case "tantos": {
         if (!debeResponder(e, i) || p.tipo !== "tantos") return "Ahora no se cantan los tantos"
         var v = envidoDe(e.iniciales[i])
+        if (a.valor !== undefined) {                     // mentir: dice unos tantos que no tiene
+            v = Number(a.valor)
+            if (v !== Math.floor(v) || v < 21 || v > 33) return "Esos tantos no se pueden decir"
+        }
         if (i === e.manoDe) {
             e.envido.dicho[i] = v
             avisar(e, yo + ": Tengo " + v)
             e.pendiente = { tipo: "tantos", de: i, a: 1 - i }
             return ""
         }
-        if (v <= e.envido.dicho[e.manoDe]) return "Tus tantos no son mejores: decí son buenas"
+        if (v <= e.envido.dicho[e.manoDe]) return "Tienen que ser más de " + e.envido.dicho[e.manoDe] + ", o decí son buenas"
         e.envido.dicho[i] = v
         avisar(e, yo + ": " + v + " son mejores")
         cerrarTantos(e, i)
@@ -545,7 +572,13 @@ function aplicarSinAviso(e, i, a) {
     case "mostrar": {
         if (e.fase !== "finMano") return "Los tantos se muestran al final de la mano"
         if (!debeMostrar(e, i)) return "No tenés tantos para mostrar"
+        if (mintio(e, i)) return "No tenés los " + e.envido.dicho[i] + " que dijiste"
         anotarTantos(e, i, false)
+        return ""
+    }
+    case "nomostrar": {
+        if (e.fase !== "finMano" || !debeMostrar(e, i)) return "No tenés tantos para mostrar"
+        perderTantos(e, i, yo + " no muestra los tantos")
         return ""
     }
     case "siguiente":
@@ -677,9 +710,15 @@ function finMano(e, gan, pts, txt) {
     // El envido se anota primero. Si las cartas del tanto ya están en la mesa, no hace
     // falta mostrarlas; si los puntos de la mano terminan la partida, tampoco.
     if (e.envido.estado === "porMostrar") {
-        var g = e.envido.ganador
-        if (tantoEnMesa(e, g) || e.puntos[gan] + pts >= e.meta)
-            if (anotarTantos(e, g, tantoEnMesa(e, g))) return
+        var g = e.envido.ganador, enMesa = tantoEnMesa(e, g)
+        if (enMesa || e.puntos[gan] + pts >= e.meta) {
+            var fin
+            if (!mintio(e, g)) fin = anotarTantos(e, g, enMesa)
+            else if (enMesa) fin = perderTantos(e, g, "En la mesa se ve que " + nombre(e, g) + " tenía "
+                                                + envidoDe(e.iniciales[g]) + ", no " + e.envido.dicho[g])
+            else fin = perderTantos(e, g, nombre(e, g) + " no mostró los tantos")
+            if (fin) return
+        }
     }
     sumar(e, gan, pts)
 }
