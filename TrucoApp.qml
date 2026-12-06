@@ -4,7 +4,9 @@ import QtCore
 import QtWebSockets
 import "Truco.js" as T
 
-// Truco argentino para Runik, 2 jugadores, con flor o sin flor, por jsonwss.
+// Truco argentino para Runik, 2 jugadores, con flor o sin flor, por jsonwss
+// o con el servidor en el propio celular ("Crear servidor y mesa en este celular":
+// un WebSocketServer que hace lo mismo que jsonwss, rebotar los JSON a la sala).
 //
 // jsonwss solo rebota los JSON a todos los de la sala, así que el que CREA la
 // mesa es el anfitrión: su app tiene las reglas (Truco.js), reparte, valida
@@ -37,6 +39,9 @@ Item {
     property bool verHistorial: false
     property bool confirmarAbandono: false
     property var voz: null
+    property bool servidorPropio: false // este celular es el servidor (WebSocketServer)
+    property var clientesSrv: []        // conexiones al servidor propio
+    readonly property int puertoPropio: 8765
 
     readonly property bool conectado: ws.status === WebSocket.Open
     readonly property bool hayTalkback: typeof accesibilidad !== "undefined" && accesibilidad.talkback
@@ -81,6 +86,29 @@ Item {
         property string guardado: ""     // partida del anfitrión, para retomarla
     }
 
+    // ---------- Servidor propio (hace lo mismo que jsonwss) ----------
+    WebSocketServer {
+        id: srv
+        host: "0.0.0.0"             // escucha en todas las interfaces (Wi-Fi, punto de acceso)
+        port: r.puertoPropio
+        listen: r.servidorPropio
+        accept: true
+        onClientConnected: (c) => {
+            r.clientesSrv = r.clientesSrv.concat([c])
+            c.textMessageReceived.connect((msg) => {
+                // rebota el JSON a los demás de la misma sala (/truco-<mesa>)
+                let sala = r.salaDe(c)
+                for (let o of r.clientesSrv)
+                    if (o !== c && r.salaDe(o) === sala && o.status === WebSocket.Open) o.sendTextMessage(msg)
+            })
+            c.statusChanged.connect(() => {
+                if (c.status === WebSocket.Closed || c.status === WebSocket.Error)
+                    r.clientesSrv = r.clientesSrv.filter(o => o !== c)
+            })
+        }
+        onErrorStringChanged: if (errorString !== "") r.mostrarError("No se pudo crear el servidor: " + errorString)
+    }
+
     // ---------- Conexión ----------
     WebSocket {
         id: ws
@@ -107,7 +135,7 @@ Item {
         interval: 10000
         running: ws.status === WebSocket.Connecting
         onTriggered: {
-            r.mostrarError("El servidor no responde. ¿Está corriendo jsonwss y el celular está en la misma Wi-Fi?")
+            r.mostrarError("El servidor no responde. ¿Está creada la mesa (o corriendo jsonwss) y los dos celulares en la misma Wi-Fi?")
             ws.active = false
         }
     }
@@ -137,8 +165,30 @@ Item {
 
     function urlSala() {
         let s = cfg.servidor.trim().replace(/\/+$/, "")
+        if (servidorPropio) s = "ws://127.0.0.1:" + puertoPropio
         if (s.indexOf("ws://") !== 0 && s.indexOf("wss://") !== 0) s = "ws://" + s
+        if (s.indexOf("ws://") === 0 && !/:\d+$/.test(s)) s += ":" + puertoPropio   // solo la IP: puerto 8765
         return s + "/truco-" + nombreMesa()
+    }
+    function salaDe(c) {
+        try {
+            let u = String(c.url)
+            let k = u.indexOf("/", u.indexOf("//") + 2)
+            return k >= 0 ? u.slice(k) : ""
+        } catch (e) { return "" }
+    }
+    // IPs de este celular, para que el rival se conecte
+    function misIps() {
+        try {
+            let L = unik.getLocalIps()
+            let a = []
+            for (let i = 0; i < L.length; i++) a.push(String(L[i]))
+            return a
+        } catch (e) { return [] }
+    }
+    function textoIps() {
+        let a = misIps()
+        return a.length ? a.join(" o ") : "(no se encontró la IP: ¿está prendido el Wi-Fi?)"
     }
     function nombreMesa() {
         let n = cfg.mesa.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")
@@ -172,8 +222,14 @@ Item {
         cfg.mesa = campoMesa.text.trim() !== "" ? campoMesa.text.trim() : "1"
     }
 
-    function crearMesa() {
+    function crearServidor() {
+        servidorPropio = true
+        crearMesa(true)
+    }
+
+    function crearMesa(propio) {
         guardarCampos()
+        servidorPropio = propio === true
         let g = null
         try { g = JSON.parse(cfg.guardado) } catch (e) {}
         if (g && g.mesa === nombreMesa() && g.estado && g.estado.fase !== "finPartida" && g.estado.fase !== "abandonada"
@@ -191,6 +247,7 @@ Item {
 
     function unirme() {
         guardarCampos()
+        servidorPropio = false
         estado = null
         rol = "invitado"
         conectar()
@@ -203,6 +260,9 @@ Item {
         menuAbierto = false
         verHistorial = false
         ws.active = false
+        for (let c of clientesSrv) { try { c.active = false } catch (e) {} }
+        clientesSrv = []
+        servidorPropio = false
         estado = null
         est = null
         ultimoAviso = -1
@@ -313,7 +373,8 @@ Item {
 
     function textoTurno() {
         if (!estado) return ""
-        if (estado.fase === "esperando") return "Esperando rival…"
+        if (estado.fase === "esperando")
+            return servidorPropio ? "Esperando rival. Que ponga de servidor " + textoIps() : "Esperando rival…"
         if (estado.fase === "finPartida" || estado.fase === "abandonada") return estado.resumen
         if (estado.fase === "finMano") {
             if (estado.envido.estado !== "porMostrar") return estado.resumen
@@ -367,7 +428,7 @@ Item {
                 Accessible.role: Accessible.Heading
                 Accessible.name: "Truco"
             }
-            Etiqueta { text: "Servidor jsonwss (ws://IP:puerto)" }
+            Etiqueta { text: "Servidor: la IP del celular que creó el servidor, o jsonwss (ws://IP:puerto)" }
             CampoG {
                 id: campoServidor
                 width: parent.width
@@ -423,9 +484,16 @@ Item {
             Item { width: 1; height: r.f * 0.3 }
             BotonG {
                 width: parent.width
-                text: "Crear mesa"
+                text: "Crear servidor y mesa en este celular"
                 borde: r.cVerde
-                onClicked: r.crearMesa()
+                onClicked: r.crearServidor()
+                Accessible.name: "Crear servidor y mesa en este celular. No hace falta jsonwss"
+            }
+            BotonG {
+                width: parent.width
+                text: "Crear mesa en jsonwss"
+                borde: r.cVerde
+                onClicked: r.crearMesa(false)
             }
             BotonG {
                 width: parent.width
@@ -445,7 +513,9 @@ Item {
                 color: "#e0e0e0"
                 font.pixelSize: r.f * 0.75
                 font.bold: true
-                text: "Uno toca Crear mesa y el otro, con el mismo nombre de mesa, toca Unirme. "
+                text: "Sin compu: uno toca Crear servidor y mesa en este celular y le aparece su IP. "
+                      + "El otro pone esa IP en Servidor, el mismo nombre de mesa, y toca Unirme. "
+                      + "Tienen que estar en la misma Wi-Fi (o uno con el punto de acceso prendido). "
                       + "Si se corta la conexión, al volver a entrar se retoma la partida."
             }
         }
@@ -811,6 +881,16 @@ Item {
             anchors.centerIn: parent
             width: Math.min(parent.width - r.f * 2, r.f * 20)
             spacing: r.m * 1.5
+            Text {
+                width: parent.width
+                visible: r.servidorPropio
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+                color: "#ffffff"
+                font.pixelSize: r.f * 0.9
+                font.bold: true
+                text: "Servidor en este celular: " + r.textoIps()
+            }
             BotonG { width: parent.width; text: "Voz: " + (cfg.voz ? "Sí" : "No"); onClicked: cfg.voz = !cfg.voz }
             BotonG {
                 width: parent.width

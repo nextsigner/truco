@@ -7,14 +7,26 @@ cada uno en su celular (o en otra ventana de Runik), conectados por el servidor
 **Requiere Runik con QtWebSockets.** Si Runik tiene Qt Text to Speech, los
 cantos se dicen en voz alta ("¡Truco!", "¡Quiero!", "Juan juega el 7 de espada").
 
-## Cómo jugar
+## Cómo jugar sin compu (servidor en el celular)
+
+1. Los dos celulares en la misma Wi-Fi (o uno con el punto de acceso prendido y el otro conectado a él).
+2. Uno toca **Crear servidor y mesa en este celular**. Su celular pasa a ser el servidor
+   (un `WebSocketServer` en el puerto 8765) y en pantalla aparece su IP, por ejemplo
+   `192.168.0.50`. También se ve en el **Menú**.
+3. El otro pone esa IP en **Servidor** (alcanza con `192.168.0.50`, el puerto 8765 se
+   agrega solo), el mismo nombre de mesa, y toca **Unirme a la mesa**.
+
+El servidor del celular hace lo mismo que jsonwss: rebota cada JSON a los de la misma mesa.
+Si el que creó el servidor sale de la partida o cierra la app, el servidor se apaga.
+
+## Cómo jugar con jsonwss
 
 1. Que jsonwss esté corriendo (por ejemplo en `192.168.1.12`, puerto 8765).
 2. En Runik abrí `https://github.com/nextsigner/truco`.
 3. Poné el servidor (`ws://192.168.1.12:8765`), tu nombre y un nombre de mesa (por ejemplo `1`).
    El que crea la mesa elige a cuántos puntos, si es **con flor o sin flor** y si la
    falta envido es **a una falta o a dos faltas**.
-4. Uno toca **Crear mesa**. El otro pone **la misma mesa** y toca **Unirme a la mesa**.
+4. Uno toca **Crear mesa en jsonwss**. El otro pone **la misma mesa** y toca **Unirme a la mesa**.
 5. Cuando están los dos, se reparte solo.
 
 - Tocá una carta para jugarla (las que se pueden jugar tienen borde amarillo).
@@ -31,7 +43,7 @@ cantos se dicen en voz alta ("¡Truco!", "¡Quiero!", "Juan juega el 7 de espada
   alta) de que su oponente abandonó y gana la partida. Si el que se queda es el
   que creó la mesa, puede esperar a otro rival en la misma mesa.
 - Si se corta la conexión, se reconecta sola. Si el que creó la mesa cierra la
-  app, al volver a tocar **Crear mesa** con el mismo nombre se retoma la partida.
+  app, al volver a crear la mesa (con el mismo botón y el mismo nombre) se retoma la partida.
 - Un tercero que entra a una mesa llena queda mirando.
 
 ## Reglas
