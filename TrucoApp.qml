@@ -755,7 +755,10 @@ Item {
                     color: "#ffffff"
                     font.pixelSize: r.f
                     font.bold: true
-                    text: r.rol === "anfitrion"
+                    text: r.rol === "anfitrion" && r.servidorPropio
+                          ? "Mesa '" + r.nombreMesa() + "' creada. Esperando rival…\n\nDecile que abra Truco, ponga en Servidor:\n\n"
+                            + r.textoIps() + "\n\nla mesa '" + r.nombreMesa() + "', y toque Unirme a la mesa."
+                          : r.rol === "anfitrion"
                           ? "Mesa '" + r.nombreMesa() + "' creada. Esperando rival…\n\nDecile que abra Truco, ponga el mismo servidor y la mesa '"
                             + r.nombreMesa() + "', y toque Unirme a la mesa."
                           : "Buscando la mesa '" + r.nombreMesa() + "'…\n\nSi tarda, fijate que alguien la haya creado con el mismo nombre y el mismo servidor."
