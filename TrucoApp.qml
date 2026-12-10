@@ -46,6 +46,12 @@ Item {
 
     readonly property bool conectado: ws.status === WebSocket.Open
     readonly property bool hayTalkback: typeof accesibilidad !== "undefined" && accesibilidad.talkback
+    // Modo accesibilidad: cartas, bazas, tanteador y turno enfocables con TalkBack
+    // (deslizar a los costados), doble toque para jugar, y la app avisa los cambios.
+    // cfg.accesible: -1 automático (se activa solo si TalkBack está prendido), 0 no, 1 sí
+    readonly property bool acc: cfg.accesible === 1 || (cfg.accesible === -1 && hayTalkback)
+    property string turnoDicho: ""
+    property int manoDicha: -1
     readonly property int yo: estado ? T.indiceDe(estado, cfg.uid) : -1
     readonly property int vista: yo >= 0 ? yo : 0          // desde qué lado se ve la mesa
     readonly property int rival: 1 - vista
@@ -84,6 +90,7 @@ Item {
         property int faltas: 2           // falta envido: a una falta o a dos faltas
         property bool voz: true
         property bool imagenes: true     // cartas con dibujo (imgs/) o simples
+        property int accesible: -1       // modo accesibilidad: -1 automático (con TalkBack), 0 no, 1 sí
         property string guardado: ""     // partida del anfitrión, para retomarla
     }
 
@@ -267,6 +274,8 @@ Item {
         estado = null
         est = null
         ultimoAviso = -1
+        turnoDicho = ""
+        manoDicha = -1
     }
 
     // Avisa a todos que abandona y después sale de la mesa
@@ -343,12 +352,73 @@ Item {
         decir(t)
     }
 
-    onEstadoChanged: {
+    // Se espera a que se actualicen yo, acciones, etc. antes de hablar
+    onEstadoChanged: Qt.callLater(r.hablarCambios)
+    function hablarCambios() {
+        let partes = []
         if (estado && estado.aviso && estado.aviso.n !== ultimoAviso) {
             let primera = ultimoAviso < 0
             ultimoAviso = estado.aviso.n
-            if (!primera || rol === "invitado") decir(estado.aviso.texto)
+            if (!primera || rol === "invitado") partes.push(estado.aviso.texto)
         }
+        // Modo accesibilidad: al repartir dice tus cartas, y avisa cuando te toca
+        if (acc && estado && yo >= 0) {
+            if (estado.fase === "jugando" && estado.numeroMano !== manoDicha) {
+                manoDicha = estado.numeroMano
+                partes.push(textoMisCartas())
+            }
+            let t = textoTurno()
+            if (t !== turnoDicho) {
+                turnoDicho = t
+                let meToca = (estado.pendiente && estado.pendiente.a === yo) || t === "Te toca jugar"
+                             || estado.fase === "finMano" || estado.fase === "finPartida"
+                if (meToca && partes.indexOf(t) < 0) partes.push(t)
+            }
+        }
+        if (partes.length) decir(partes.join(". "))
+    }
+
+    // ---------- Textos para TalkBack ----------
+    function listaCartas(L) {
+        let n = L.map(T.nombreCarta)
+        if (n.length <= 1) return n.join("")
+        return n.slice(0, -1).join(", ") + " y " + n[n.length - 1]
+    }
+    function textoMisCartas() {
+        if (!estado || yo < 0) return ""
+        let c = estado.cartas[yo]
+        let t = c.length === 0 ? "No te quedan cartas"
+              : (c.length === 1 ? "Te queda el " : "Tus cartas: ") + listaCartas(c)
+        if (estado.iniciales[yo].length === 3)
+            t += T.tieneFlor(estado, yo) ? ". Tenés flor de " + T.valorFlor(estado.iniciales[yo])
+                                         : ". Tu envido: " + T.envidoDe(estado.iniciales[yo])
+        return t
+    }
+    function textoBaza(i) {
+        if (!estado) return ""
+        let cr = estado.jugadas[rival].length > i ? estado.jugadas[rival][i] : ""
+        let cy = estado.jugadas[vista].length > i ? estado.jugadas[vista][i] : ""
+        let g = estado.bazas.length > i ? estado.bazas[i] : -2
+        let t = ["Primera", "Segunda", "Tercera"][i] + " baza: "
+        if (cr === "" && cy === "") return t + "todavía no se jugó"
+        t += (cy !== "" ? nombreLado(vista) + " jugó el " + T.nombreCarta(cy) : nombreLado(vista) + " todavía no jugó")
+           + ", " + (cr !== "" ? nombreLado(rival) + " jugó el " + T.nombreCarta(cr) : nombreLado(rival) + " todavía no jugó")
+        if (g === -1) t += ". Parda"
+        else if (g >= 0) t += (g === yo ? ". La ganaste vos" : ". La ganó " + nombreLado(g))
+        return t
+    }
+    // Todo junto, para el botón "Estado"
+    function resumenEstado() {
+        if (!estado) return conectado ? "Esperando al anfitrión" : "Sin conexión"
+        if (estado.jugadores.length < 2) return textoTurno()
+        let t = nombreLado(vista) + " " + estado.puntos[vista] + ", " + nombreLado(rival) + " " + estado.puntos[rival]
+                + ", partida a " + estado.meta + ". "
+        if (estado.fase === "jugando" || estado.fase === "finMano") {
+            if (yo >= 0) t += textoMisCartas() + ". "
+            for (let i = 0; i < 3; i++)
+                if (estado.jugadas[0].length > i || estado.jugadas[1].length > i) t += textoBaza(i) + ". "
+        }
+        return t + textoTurno()
     }
 
     // ---------- Voz (Qt Text to Speech de Runik; si no está, TalkBack) ----------
@@ -362,6 +432,8 @@ Item {
     }
     function decir(t) {
         if (!t) return
+        // Con TalkBack y modo accesibilidad lo dice TalkBack (así no hablan dos voces a la vez)
+        if (acc && hayTalkback) { try { accesibilidad.anunciar(t); return } catch (e) {} }
         if (cfg.voz && voz) {
             try {
                 if (typeof voz.enqueue === "function") voz.enqueue(t)
@@ -508,6 +580,7 @@ Item {
                 onClicked: cfg.voz = !cfg.voz
                 Accessible.name: "Cantar en voz alta: " + (cfg.voz ? "activado" : "desactivado")
             }
+            BotonAcc { width: parent.width }
             Text {
                 width: parent.width
                 wrapMode: Text.WordWrap
@@ -525,7 +598,8 @@ Item {
     // ---------- Juego ----------
     Item {
         id: juego
-        visible: r.rol !== ""
+        // con el menú, mentir o el historial abiertos, TalkBack no tiene que encontrar la mesa de abajo
+        visible: r.rol !== "" && !(r.acc && (r.menuAbierto || r.mentirAbierto || r.verHistorial))
         anchors.fill: parent
         anchors.topMargin: r.SafeArea.margins.top
         anchors.bottomMargin: r.SafeArea.margins.bottom
@@ -547,7 +621,7 @@ Item {
             Text {
                 anchors.left: luz.right
                 anchors.leftMargin: r.m
-                anchors.right: btnMenu.left
+                anchors.right: botonesBarra.left
                 anchors.rightMargin: r.m
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
@@ -563,14 +637,26 @@ Item {
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
             }
-            BotonG {
-                id: btnMenu
+            Row {
+                id: botonesBarra
                 anchors.right: parent.right
                 anchors.rightMargin: r.m * 0.5
                 anchors.verticalCenter: parent.verticalCenter
-                height: parent.height - r.m
-                text: "Menú"
-                onClicked: r.menuAbierto = true
+                spacing: r.m * 0.5
+                BotonG {
+                    visible: r.acc
+                    height: barra.height - r.m
+                    text: "Estado"
+                    onClicked: r.decir(r.resumenEstado())
+                    Accessible.name: "Estado de la partida"
+                    Accessible.description: "Dice los puntos, tus cartas, las bazas y a quién le toca"
+                }
+                BotonG {
+                    id: btnMenu
+                    height: barra.height - r.m
+                    text: "Menú"
+                    onClicked: r.menuAbierto = true
+                }
             }
         }
 
@@ -601,13 +687,18 @@ Item {
                         font.pixelSize: r.f * 0.85
                         font.bold: true
                         text: r.estado ? r.nombreLado(r.rival) + (r.estado.manoDe === r.rival ? " (mano)" : "") : ""
+                        Accessible.ignored: true
                     }
                     Repeater {
                         model: r.estado ? r.estado.cartas[r.rival].length : 0
                         CartaV { oculta: true; w: r.cartaW * 0.32; Accessible.ignored: true }
                     }
                     Accessible.role: Accessible.StaticText
-                    Accessible.name: r.estado ? r.nombreLado(r.rival) + " tiene " + r.estado.cartas[r.rival].length + " cartas" : ""
+                    Accessible.ignored: !r.acc
+                    Accessible.focusable: r.acc
+                    Accessible.name: r.estado ? r.nombreLado(r.rival) + (r.estado.manoDe === r.rival ? ", es mano" : "")
+                                                + (r.estado.cartas[r.rival].length === 1 ? ", le queda 1 carta"
+                                                   : ", le quedan " + r.estado.cartas[r.rival].length + " cartas") : ""
                 }
 
                 // Bazas: arriba la carta del rival, abajo la mía
@@ -627,17 +718,19 @@ Item {
                                 carta: colBaza.cr
                                 w: r.cartaW * 0.6
                                 resaltar: colBaza.gano === r.rival ? r.cVerde : (colBaza.gano === -1 ? r.cAmarillo : "transparent")
+                                Accessible.ignored: true    // la lee la baza entera
                             }
                             CartaV {
                                 carta: colBaza.cy
                                 w: r.cartaW * 0.6
                                 resaltar: colBaza.gano === r.vista ? r.cVerde : (colBaza.gano === -1 ? r.cAmarillo : "transparent")
+                                Accessible.ignored: true
                             }
                             Accessible.role: Accessible.StaticText
-                            Accessible.name: ["Primera", "Segunda", "Tercera"][index] + ": "
-                                             + (cr !== "" ? r.nombreLado(r.rival) + " " + T.nombreCarta(cr) : r.nombreLado(r.rival) + " no jugó")
-                                             + ", " + (cy !== "" ? r.nombreLado(r.vista) + " " + T.nombreCarta(cy) : r.nombreLado(r.vista) + " no jugó")
-                                             + (gano === -1 ? ". Parda" : (gano >= 0 ? ". Ganó " + r.nombreLado(gano) : ""))
+                            Accessible.ignored: !r.acc
+                            Accessible.focusable: r.acc
+                            // cr, cy y gano para que se actualice el nombre
+                            Accessible.name: (cr + cy + gano, r.textoBaza(index))
                         }
                     }
                 }
@@ -647,9 +740,11 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: r.m
                     Repeater {
+                        id: repMano
                         model: r.estado ? r.estado.cartas[r.vista] : []
                         CartaV {
                             required property string modelData
+                            required property int index
                             carta: modelData
                             oculta: r.yo < 0
                             w: r.cartaW
@@ -660,8 +755,13 @@ Item {
                                 onClicked: r.hacer({ accion: "jugar", carta: modelData })
                             }
                             Accessible.role: Accessible.Button
-                            Accessible.name: r.yo < 0 ? "Carta" : T.nombreCarta(modelData) + (r.puedoJugar ? ". Tocar para jugarla" : "")
-                            Accessible.onPressAction: if (r.puedoJugar) r.hacer({ accion: "jugar", carta: modelData })
+                            Accessible.name: r.yo < 0 ? "Carta boca abajo"
+                                             : "Tu carta " + (index + 1) + " de " + repMano.count + ": " + T.nombreCarta(modelData)
+                            Accessible.description: r.yo < 0 ? "" : (r.puedoJugar ? "Doble toque para jugarla" : "Ahora no la podés jugar")
+                            Accessible.onPressAction: {
+                                if (r.puedoJugar) r.hacer({ accion: "jugar", carta: modelData })
+                                else r.decir("Ahora no podés jugar. " + r.textoTurno())
+                            }
                         }
                     }
                 }
@@ -675,6 +775,12 @@ Item {
                                                   + (T.tieneFlor(r.estado, r.yo)
                                                      ? "  ·  ¡tenés FLOR! (" + T.valorFlor(r.estado.iniciales[r.yo]) + ")"
                                                      : "  ·  tu envido: " + T.envidoDe(r.estado.iniciales[r.yo])) : ""
+                    Accessible.role: Accessible.StaticText
+                    Accessible.ignored: !r.acc
+                    Accessible.focusable: r.acc
+                    Accessible.name: r.estado && r.yo >= 0 ? (r.estado.manoDe === r.yo ? "Sos mano. " : "")
+                                     + (T.tieneFlor(r.estado, r.yo) ? "Tenés flor de " + T.valorFlor(r.estado.iniciales[r.yo])
+                                                                     : "Tu envido: " + T.envidoDe(r.estado.iniciales[r.yo])) : ""
                 }
             }
 
@@ -711,6 +817,7 @@ Item {
                                 font.pixelSize: r.f * 0.85
                                 font.bold: true
                                 text: r.nombreLado(filaTantos.lado_) + " " + filaTantos.pts
+                                Accessible.ignored: true
                             }
                             Repeater {
                                 model: tanteador.cuadrados
@@ -732,6 +839,8 @@ Item {
                                 }
                             }
                             Accessible.role: Accessible.StaticText
+                            Accessible.ignored: !r.acc
+                            Accessible.focusable: r.acc
                             Accessible.name: r.nombreLado(lado_) + ": " + pts + (pts === 1 ? " punto" : " puntos")
                                              + (r.estado && r.estado.meta === 30 ? (pts < 15 ? ", en las malas" : ", en las buenas") : "")
                         }
@@ -785,8 +894,10 @@ Item {
                         font.pixelSize: r.f * 0.95
                         font.bold: true
                         text: r.textoTurno()
+                        Accessible.ignored: true
                     }
                     Accessible.role: Accessible.StaticText
+                    Accessible.focusable: true
                     Accessible.name: txtTurno.text
                 }
 
@@ -899,6 +1010,7 @@ Item {
                 text: "Servidor en este celular: " + r.textoIps()
             }
             BotonG { width: parent.width; text: "Voz: " + (cfg.voz ? "Sí" : "No"); onClicked: cfg.voz = !cfg.voz }
+            BotonAcc { width: parent.width }
             BotonG {
                 width: parent.width
                 text: "Cartas: " + (cfg.imagenes ? "con dibujo" : "simples y grandes")
@@ -1206,6 +1318,7 @@ Item {
                 color: cv.tinta
                 font.pixelSize: cv.height * 0.15
                 font.bold: true
+                Accessible.ignored: true
             }
         }
         // Frente simple: número enorme, dibujo del palo y su nombre
@@ -1219,11 +1332,13 @@ Item {
                 color: cv.tinta
                 font.pixelSize: cv.height * 0.36
                 font.bold: true
+                Accessible.ignored: true
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: ({ e: "⚔️", b: "🪵", o: "🪙", c: "🏆" })[cv.p] || ""
                 font.pixelSize: cv.height * 0.2
+                Accessible.ignored: true
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -1231,10 +1346,26 @@ Item {
                 color: cv.tinta
                 font.pixelSize: cv.height * 0.11
                 font.bold: true
+                Accessible.ignored: true
             }
         }
         Accessible.role: Accessible.StaticText
+        Accessible.ignored: !r.acc
+        Accessible.focusable: r.acc
         Accessible.name: oculta ? "Carta boca abajo" : (carta !== "" ? T.nombreCarta(carta) : "Lugar vacío")
+    }
+
+    // Sí/No del modo accesibilidad (en el inicio y en el menú)
+    component BotonAcc: BotonG {
+        text: "Modo accesibilidad: " + (r.acc ? "Sí" : "No")
+        borde: r.acc ? r.cVerde : "#ffffff"
+        onClicked: {
+            cfg.accesible = r.acc ? 0 : 1
+            r.decir(r.acc ? "Modo accesibilidad activado. Deslizá a los costados para recorrer las cartas y los botones, y tocá dos veces una carta para jugarla"
+                          : "Modo accesibilidad desactivado")
+        }
+        Accessible.name: "Modo accesibilidad para TalkBack: " + (r.acc ? "activado" : "desactivado")
+        Accessible.description: "Doble toque para " + (r.acc ? "desactivarlo" : "activarlo")
     }
 
     Component.onCompleted: {
