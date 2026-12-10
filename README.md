@@ -46,25 +46,24 @@ Si el que creó el servidor sale de la partida o cierra la app, el servidor se a
   app, al volver a crear la mesa (con el mismo botón y el mismo nombre) se retoma la partida.
 - Un tercero que entra a una mesa llena queda mirando.
 
-## Modo accesibilidad (TalkBack)
+## Modo accesibilidad (modo exploración, como hegel y aristoteles)
 
 En el inicio y en el **Menú** está el botón **Modo accesibilidad: Sí / No** (queda guardado).
 Mientras no se toque, se activa solo si TalkBack está prendido.
 
-Con el modo accesibilidad activado:
-- **Deslizar a la derecha / izquierda** (navegación de TalkBack) recorre, en orden: los puntos,
-  el botón **Estado**, el **Menú**, el rival ("Juan, es mano, le quedan 2 cartas"), las tres
-  bazas ("Primera baza: Vos jugaste el 7 de espada, Juan jugó el 3 de oro. La ganó Juan"),
-  tus cartas ("Tu carta 1 de 3: 1 de basto"), tu envido o tu flor, el tanteador, de quién es
-  el turno, lo último que pasó y los botones de cantos.
-- **Doble toque sobre una carta** la juega. Si no es tu turno, te dice por qué.
-- Al repartir, la app dice tus cartas y tu envido, y avisa cuando te toca jugar o contestar un canto.
+Con el modo accesibilidad activado se prende el **modo exploración** (`Exploracion.qml`, el mismo de hegel):
+- **Pasar un dedo por la pantalla**: dice qué hay debajo. Un marco naranja muestra el elemento
+  y abajo aparece lo que se dijo. Se leen las cartas ("Tu carta 1 de 3: 1 de basto"), el rival
+  ("Nico, es mano, le quedan 2 cartas"), cada baza ("Primera baza: Vos jugaste el 7 de espada,
+  Nico jugó el 3 de oro. La ganó Nico"), tu envido, el tanteador, el turno, los botones y los campos.
+- **Doble toque**: activa lo que está debajo (juega la carta, aprieta el botón, abre el teclado en un campo).
+  Si la carta no se puede jugar, dice por qué. Doble toque sobre el turno dice cómo va la partida.
+- **Dos dedos**: desplazan la pantalla (el inicio, la mesa) y recorren el historial.
+- Al repartir dice tus cartas y tu envido, y avisa cuando te toca jugar o contestar un canto.
 - El botón **Estado** dice todo junto: puntos, tus cartas, las bazas y a quién le toca.
-- Con el menú, el historial o el panel de Mentir abiertos, TalkBack solo encuentra lo que hay en ese panel.
-- Con TalkBack prendido, los cantos los dice TalkBack (no la voz del juego), para que no hablen dos voces a la vez.
-
-Con el modo apagado, las cartas, las bazas y el tanteador no aparecen para TalkBack
-(los botones sí, como cualquier botón).
+- **Con TalkBack** prendido funciona igual: el juego le pide a Runik `accesibilidad.exploracionPropia`
+  (la capa que le pasa el dedo de TalkBack a la app) solo mientras el modo está activado.
+  Al apagarlo, TalkBack vuelve a funcionar como siempre.
 
 ## Reglas
 
@@ -143,6 +142,7 @@ entre amigos.
   error de QML en pantalla para copiarlo.
 - `TrucoApp.qml`: la interfaz y la conexión con jsonwss.
 - `Truco.js`: las reglas del truco (sin QML, se puede probar con node).
+- `Exploracion.qml`: el modo exploración (copiado de hegel, con desplazamiento de pantallas con dos dedos).
 - `imgs/`: las cartas españolas (`1e.png`, `7o.png`, …).
 
 El servidor Node anterior (`server/`) quedó en el historial del repositorio;

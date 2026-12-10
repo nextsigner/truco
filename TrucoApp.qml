@@ -432,8 +432,8 @@ Item {
     }
     function decir(t) {
         if (!t) return
-        // Con TalkBack y modo accesibilidad lo dice TalkBack (así no hablan dos voces a la vez)
-        if (acc && hayTalkback) { try { accesibilidad.anunciar(t); return } catch (e) {} }
+        // Modo accesibilidad: habla igual que el modo exploración (y lo muestra abajo)
+        if (acc) { hablar(t); return }
         if (cfg.voz && voz) {
             try {
                 if (typeof voz.enqueue === "function") voz.enqueue(t)
@@ -443,6 +443,24 @@ Item {
         }
         if (hayTalkback) { try { accesibilidad.anunciar(t) } catch (e) {} }
     }
+
+    // ---------- Modo exploración (Exploracion.qml, el mismo de hegel) ----------
+    // Habla por el mejor medio: TalkBack, la voz de Runik o Qt Text to Speech
+    function hablar(t) {
+        if (!t) return
+        exploracion.dicho = t
+        if (hayTalkback) { try { accesibilidad.anunciar(t); return } catch (e) {} }
+        if (typeof accesibilidad !== "undefined" && typeof accesibilidad.decir === "function") {
+            try { accesibilidad.decir(t); return } catch (e) {}
+        }
+        if (voz) { try { voz.stop(); voz.say(t); return } catch (e) {} }
+        try { r.Accessible.announce(t) } catch (e) {}
+    }
+    function d(largo, corto) { return largo }
+    onMenuAbiertoChanged: if (acc && menuAbierto) hablar("Menú abierto. Pasá el dedo para elegir")
+    onMentirAbiertoChanged: if (acc && mentirAbierto) hablar("Mentir. Pasá el dedo por los números y tocá dos veces el que quieras decir")
+    onVerHistorialChanged: if (acc && verHistorial) hablar("Historial. Lo último está arriba. Deslizá con dos dedos para recorrerlo")
+    onAccChanged: if (!acc) exploracion.dicho = ""
 
     function textoTurno() {
         if (!estado) return ""
@@ -500,6 +518,7 @@ Item {
                 font.bold: true
                 Accessible.role: Accessible.Heading
                 Accessible.name: "Truco"
+                property string voz: "Truco. Pantalla de inicio"
             }
             Etiqueta { text: "Servidor: la IP del celular que creó el servidor, o jsonwss (ws://IP:puerto)" }
             CampoG {
@@ -634,8 +653,9 @@ Item {
                          : r.nombreLado(r.vista) + " " + r.estado.puntos[r.vista] + "  ·  "
                            + r.nombreLado(r.rival) + " " + r.estado.puntos[r.rival] + "   (a " + r.estado.meta
                            + (r.estado.conFlor ? ", con flor)" : ", sin flor)"))
+                property string voz: text.replace("  ·  ", ", ")
                 Accessible.role: Accessible.StaticText
-                Accessible.name: text
+                Accessible.name: voz
             }
             Row {
                 id: botonesBarra
@@ -693,12 +713,13 @@ Item {
                         model: r.estado ? r.estado.cartas[r.rival].length : 0
                         CartaV { oculta: true; w: r.cartaW * 0.32; Accessible.ignored: true }
                     }
+                    property string voz: r.estado ? r.nombreLado(r.rival) + (r.estado.manoDe === r.rival ? ", es mano" : "")
+                                                + (r.estado.cartas[r.rival].length === 1 ? ", le queda 1 carta"
+                                                   : ", le quedan " + r.estado.cartas[r.rival].length + " cartas") : ""
                     Accessible.role: Accessible.StaticText
                     Accessible.ignored: !r.acc
                     Accessible.focusable: r.acc
-                    Accessible.name: r.estado ? r.nombreLado(r.rival) + (r.estado.manoDe === r.rival ? ", es mano" : "")
-                                                + (r.estado.cartas[r.rival].length === 1 ? ", le queda 1 carta"
-                                                   : ", le quedan " + r.estado.cartas[r.rival].length + " cartas") : ""
+                    Accessible.name: voz
                 }
 
                 // Bazas: arriba la carta del rival, abajo la mía
@@ -730,7 +751,8 @@ Item {
                             Accessible.ignored: !r.acc
                             Accessible.focusable: r.acc
                             // cr, cy y gano para que se actualice el nombre
-                            Accessible.name: (cr + cy + gano, r.textoBaza(index))
+                            property string voz: (cr + cy + gano, r.textoBaza(index))
+                            Accessible.name: voz
                         }
                     }
                 }
@@ -753,6 +775,14 @@ Item {
                                 anchors.fill: parent
                                 enabled: r.puedoJugar
                                 onClicked: r.hacer({ accion: "jugar", carta: modelData })
+                            }
+                            property string voz: r.yo < 0 ? "Carta boca abajo"
+                                                 : "Tu carta " + (index + 1) + " de " + repMano.count + ": " + T.nombreCarta(modelData)
+                                                   + (r.puedoJugar ? ". Tocá dos veces para jugarla" : "")
+                            function activar() {
+                                if (r.yo < 0) return
+                                if (r.puedoJugar) r.hacer({ accion: "jugar", carta: modelData })
+                                else r.decir("Ahora no podés jugar. " + r.textoTurno())
                             }
                             Accessible.role: Accessible.Button
                             Accessible.name: r.yo < 0 ? "Carta boca abajo"
@@ -778,9 +808,10 @@ Item {
                     Accessible.role: Accessible.StaticText
                     Accessible.ignored: !r.acc
                     Accessible.focusable: r.acc
-                    Accessible.name: r.estado && r.yo >= 0 ? (r.estado.manoDe === r.yo ? "Sos mano. " : "")
+                    property string voz: r.estado && r.yo >= 0 ? (r.estado.manoDe === r.yo ? "Sos mano. " : "")
                                      + (T.tieneFlor(r.estado, r.yo) ? "Tenés flor de " + T.valorFlor(r.estado.iniciales[r.yo])
                                                                      : "Tu envido: " + T.envidoDe(r.estado.iniciales[r.yo])) : ""
+                    Accessible.name: voz
                 }
             }
 
@@ -841,8 +872,9 @@ Item {
                             Accessible.role: Accessible.StaticText
                             Accessible.ignored: !r.acc
                             Accessible.focusable: r.acc
-                            Accessible.name: r.nombreLado(lado_) + ": " + pts + (pts === 1 ? " punto" : " puntos")
+                            property string voz: r.nombreLado(lado_) + ": " + pts + (pts === 1 ? " punto" : " puntos")
                                              + (r.estado && r.estado.meta === 30 ? (pts < 15 ? ", en las malas" : ", en las buenas") : "")
+                            Accessible.name: voz
                         }
                     }
                 }
@@ -896,6 +928,8 @@ Item {
                         text: r.textoTurno()
                         Accessible.ignored: true
                     }
+                    property string voz: txtTurno.text + ". Tocá dos veces para escuchar cómo va la partida"
+                    function activar() { r.decir(r.resumenEstado()) }
                     Accessible.role: Accessible.StaticText
                     Accessible.focusable: true
                     Accessible.name: txtTurno.text
@@ -1168,6 +1202,10 @@ Item {
     component BotonG: Button {
         id: bg
         property color borde: "#ffffff"
+        // modo exploración: lo que se dice al pasar el dedo y qué hace el doble toque
+        property string voz: "Botón, " + (bg.Accessible.name ? bg.Accessible.name : bg.text)
+                             + (bg.Accessible.description ? ". " + bg.Accessible.description : "")
+        function activar() { if (bg.enabled && bg.visible) bg.clicked() }
         font.pixelSize: r.f * 0.8
         font.bold: true
         padding: r.f * 0.25
@@ -1193,6 +1231,14 @@ Item {
 
     component CampoG: TextField {
         id: cg
+        property string voz: "Campo de texto, " + (cg.Accessible.name ? cg.Accessible.name : cg.placeholderText) + ": " + (cg.text !== "" ? cg.text : "vacío")
+                             + ". Tocá dos veces para escribir"
+        function activar() {
+            cg.forceActiveFocus()
+            cg.cursorPosition = cg.text.length
+            Qt.inputMethod.show()
+            r.hablar("Escribí " + cg.Accessible.name)
+        }
         color: "#ffffff"
         font.pixelSize: r.f * 0.85
         font.bold: true
@@ -1361,11 +1407,20 @@ Item {
         borde: r.acc ? r.cVerde : "#ffffff"
         onClicked: {
             cfg.accesible = r.acc ? 0 : 1
-            r.decir(r.acc ? "Modo accesibilidad activado. Deslizá a los costados para recorrer las cartas y los botones, y tocá dos veces una carta para jugarla"
-                          : "Modo accesibilidad desactivado")
+            if (r.acc) r.hablar("Modo accesibilidad activado. Pasá el dedo por la pantalla para escuchar qué hay. Tocá dos veces para jugar una carta o apretar un botón. Con dos dedos se desplaza la pantalla")
+            else r.hablar("Modo accesibilidad desactivado")
         }
         Accessible.name: "Modo accesibilidad para TalkBack: " + (r.acc ? "activado" : "desactivado")
         Accessible.description: "Doble toque para " + (r.acc ? "desactivarlo" : "activarlo")
+    }
+
+    // Encima de todo (z 50). raiz es la app entera: hijoEn() saltea la propia capa.
+    Exploracion {
+        id: exploracion
+        activo: r.acc
+        raiz: r
+        principal: r
+        fs: r.f
     }
 
     Component.onCompleted: {
