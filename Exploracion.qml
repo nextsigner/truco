@@ -43,6 +43,9 @@ Item {
     property var principal: null    // objeto con la función hablar(t)
     property real fs: 16
     property string dicho: ""
+    // el cartel de abajo se borra solo, así no tapa los botones de los cantos
+    onDichoChanged: if (dicho !== "") borrarDicho.restart()
+    Timer { id: borrarDicho; interval: 4000; onTriggered: ex.dicho = "" }
 
     function hablar(t) { if (principal) principal.hablar(t) }
     // Voz detallada o resumida (casilla "Voz detallada" de la app)
@@ -287,6 +290,8 @@ Item {
         hoverEnabled: true
         property var actual: null   // elemento bajo el dedo / puntero
         property var foco: null     // último elemento que se dijo
+        property real ultX: -1      // último lugar explorado (para el doble toque de TalkBack)
+        property real ultY: -1
         property real x0: 0
         property real y0: 0
         property double t0: 0
@@ -295,6 +300,7 @@ Item {
         property bool listaTb: false       // con TalkBack: arrastre (de dos dedos) que empezó sobre una lista
 
         function tocar(mx, my) {
+            ultX = mx; ultY = my
             let it = ex.itemEn(mx, my)
             if (it === actual) return
             actual = it
@@ -428,7 +434,11 @@ Item {
             area.tocar(p.x, p.y)
         }
         function onDobleToque() {
-            ex.activarItem(area.foco)               // lo último que se dijo (lo que está bajo el dedo)
+            // lo último que se dijo; si ese elemento ya no está (la mesa se redibujó),
+            // lo que haya ahora en el último lugar donde estuvo el dedo
+            let it = area.foco
+            if (!it || !it.parent || !it.visible) it = ex.itemEn(area.ultX, area.ultY)
+            ex.activarItem(it)
         }
         function onAjustado(direccion) {
             // TalkBack: deslizar arriba / abajo con un dedo sobre lo último que se dijo

@@ -65,6 +65,12 @@ Con el modo accesibilidad activado se prende el **modo exploración** (`Explorac
   (la capa que le pasa el dedo de TalkBack a la app) solo mientras el modo está activado.
   Al apagarlo, TalkBack vuelve a funcionar como siempre.
 
+## Salir con el gesto Atrás
+
+El gesto (o botón) **Atrás** de Android no cierra el juego de golpe: pregunta
+**¿Querés salir del juego?** con **Sí, salir** y **No, seguir jugando** (también en voz alta,
+y se puede explorar con el dedo en el modo accesibilidad). Hacer Atrás otra vez cancela.
+
 ## Reglas
 
 - Mazo español de 40 cartas. De mayor a menor: 1 de espada, 1 de basto, 7 de espada,

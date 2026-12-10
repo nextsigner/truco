@@ -51,6 +51,25 @@ Item {
     // cfg.accesible: -1 automático (se activa solo si TalkBack está prendido), 0 no, 1 sí
     readonly property bool acc: cfg.accesible === 1 || (cfg.accesible === -1 && hayTalkback)
     property string turnoDicho: ""
+    // Copias estables de las cartas y los botones: solo cambian si cambia lo que muestran,
+    // así no se recrean (ni pierde el doble toque) cada vez que llega el estado
+    property var manoVista: []
+    property var accionesVista: []
+    onYoChanged: Qt.callLater(r.actualizarVista)
+    function actualizarVista() {
+        let m = estado ? estado.cartas[vista] : []
+        if (JSON.stringify(m) !== JSON.stringify(manoVista)) manoVista = m
+        let a = estado !== null && yo >= 0 ? T.accionesPosibles(estado, yo) : []
+        if (JSON.stringify(a) !== JSON.stringify(accionesVista)) accionesVista = a
+    }
+    // ---------- Salir con el gesto Atrás ----------
+    property bool preguntarSalir: false
+    signal salirConfirmado()
+    function pedirSalir() {
+        if (preguntarSalir) { preguntarSalir = false; decir("Seguís en el juego"); return }   // Atrás otra vez: cancela
+        preguntarSalir = true
+        decir("¿Querés salir del juego? Tocá Sí, salir, o No, seguir jugando")
+    }
     property int manoDicha: -1
     readonly property int yo: estado ? T.indiceDe(estado, cfg.uid) : -1
     readonly property int vista: yo >= 0 ? yo : 0          // desde qué lado se ve la mesa
@@ -355,6 +374,7 @@ Item {
     // Se espera a que se actualicen yo, acciones, etc. antes de hablar
     onEstadoChanged: Qt.callLater(r.hablarCambios)
     function hablarCambios() {
+        actualizarVista()
         let partes = []
         if (estado && estado.aviso && estado.aviso.n !== ultimoAviso) {
             let primera = ultimoAviso < 0
@@ -497,7 +517,7 @@ Item {
     // ---------- Pantalla de inicio ----------
     Flickable {
         id: inicio
-        visible: r.rol === ""
+        visible: r.rol === "" && !(r.acc && r.preguntarSalir)
         anchors.fill: parent
         anchors.topMargin: r.SafeArea.margins.top
         anchors.bottomMargin: r.SafeArea.margins.bottom
@@ -618,7 +638,7 @@ Item {
     Item {
         id: juego
         // con el menú, mentir o el historial abiertos, TalkBack no tiene que encontrar la mesa de abajo
-        visible: r.rol !== "" && !(r.acc && (r.menuAbierto || r.mentirAbierto || r.verHistorial))
+        visible: r.rol !== "" && !(r.acc && (r.menuAbierto || r.mentirAbierto || r.verHistorial || r.preguntarSalir))
         anchors.fill: parent
         anchors.topMargin: r.SafeArea.margins.top
         anchors.bottomMargin: r.SafeArea.margins.bottom
@@ -763,7 +783,7 @@ Item {
                     spacing: r.m
                     Repeater {
                         id: repMano
-                        model: r.estado ? r.estado.cartas[r.vista] : []
+                        model: r.manoVista
                         CartaV {
                             required property string modelData
                             required property int index
@@ -994,7 +1014,7 @@ Item {
                     width: parent.width
                     spacing: r.m * 0.6
                     Repeater {
-                        model: r.acciones
+                        model: r.accionesVista
                         BotonG {
                             required property var modelData
                             text: modelData.texto
@@ -1152,6 +1172,44 @@ Item {
                 text: "Si ganás el envido mintiendo, al final de la mano no vas a poder mostrar los tantos y los puntos son para tu rival."
             }
             BotonG { width: parent.width; text: "Cancelar"; borde: r.cVerde; onClicked: r.mentirAbierto = false }
+        }
+    }
+
+    // ---------- ¿Querés salir del juego? (gesto Atrás) ----------
+    Rectangle {
+        visible: r.preguntarSalir
+        anchors.fill: parent
+        color: "#f5000000"
+        z: 20
+        MouseArea { anchors.fill: parent }      // no deja tocar lo de abajo
+        Column {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - r.f * 2, r.f * 20)
+            spacing: r.m * 2
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+                color: "#ffffff"
+                font.pixelSize: r.f * 1.3
+                font.bold: true
+                text: "¿Querés salir del juego?"
+                property string voz: "¿Querés salir del juego?"
+                Accessible.role: Accessible.Heading
+                Accessible.name: voz
+            }
+            BotonG {
+                width: parent.width
+                text: "Sí, salir"
+                borde: r.cRojo
+                onClicked: { r.preguntarSalir = false; r.salirConfirmado() }
+            }
+            BotonG {
+                width: parent.width
+                text: "No, seguir jugando"
+                borde: r.cVerde
+                onClicked: { r.preguntarSalir = false; r.decir("Seguís en el juego") }
+            }
         }
     }
 

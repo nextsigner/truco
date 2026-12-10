@@ -16,6 +16,18 @@ Window {
     property bool verLog: false
     property real fs: Math.max(12, Math.min(width, height) * 0.03)
     property var app: null
+    property bool salidaConfirmada: false
+
+    // Gesto / botón Atrás de Android: primero pregunta "¿Querés salir del juego?"
+    function atras() {
+        if (app && typeof app.pedirSalir === "function") app.pedirSalir()
+        else { salidaConfirmada = true; w.close() }
+    }
+    onClosing: (close) => {
+        if (salidaConfirmada || errorCarga !== "" || !app || typeof app.pedirSalir !== "function") return
+        close.accepted = false
+        atras()
+    }
 
     function mensajes() {
         try {
@@ -42,6 +54,8 @@ Window {
             return
         }
         let o = c.createObject(contenedor, { fs: Qt.binding(function() { return w.fs }) })
+        if (o && typeof o.salirConfirmado !== "undefined")
+            o.salirConfirmado.connect(function() { w.salidaConfirmada = true; w.close() })
         if (!o) {
             errorCarga = "Error al crear TrucoApp.qml:\n\n" + c.errorString() + "\n\nMensajes:\n" + mensajes()
             return
@@ -52,6 +66,10 @@ Window {
     Item {
         id: contenedor
         anchors.fill: parent
+        focus: true
+        // La tecla Atrás llega acá desde cualquier control de la app (sube por los padres)
+        Keys.onPressed: (e) => { if (e.key === Qt.Key_Back) e.accepted = true }
+        Keys.onReleased: (e) => { if (e.key === Qt.Key_Back) { e.accepted = true; w.atras() } }
     }
 
     Component.onCompleted: cargar()
